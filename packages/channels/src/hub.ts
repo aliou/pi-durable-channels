@@ -170,7 +170,7 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
         (storedData === undefined ? undefined : copyJson(storedData));
       const data = messageData(key, message, addressData);
       const draft = submission(message.requestId, content, data, options);
-      const submissionId = await conversation.submit(tx, draft);
+      const submissionId = await conversation.admit(tx, draft);
       return { submissionId, duplicate: false };
     }, context);
     setup.report({ kind: "admitted", ...key, conversationId, ...admitted });
