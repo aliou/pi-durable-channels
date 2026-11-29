@@ -12,12 +12,12 @@
   },
   "dependencies": {
     "@aliou/pi-durable-channels": "workspace:*",
-    "@earendil-works/pi-schema": "1.6.0"
+    "@earendil-works/pi-schema": "catalog:"
   },
   "devDependencies": {
-    "@earendil-works/chord": "1.6.0",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-durable": "1.6.0",
+    "@earendil-works/chord": "catalog:",
+    "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-durable": "catalog:",
     "vitest": "^5.1.0"
   }
 }

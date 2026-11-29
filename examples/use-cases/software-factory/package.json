@@ -11,14 +11,14 @@
   "dependencies": {
     "@aliou/pi-durable-channels": "workspace:*",
     "@aliou/pi-durable-channels-slack": "workspace:*",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-durable": "1.6.0",
-    "@earendil-works/pi-schema": "1.6.0",
+    "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-durable": "catalog:",
+    "@earendil-works/pi-schema": "catalog:",
     "@examples/github-channel": "workspace:*",
     "@examples/shared": "workspace:*"
   },
   "devDependencies": {
-    "@earendil-works/chord": "1.6.0",
+    "@earendil-works/chord": "catalog:",
     "tsx": "^4.20.0",
     "vitest": "^5.1.0"
   }
