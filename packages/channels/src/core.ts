@@ -45,15 +45,19 @@ export type Channels = {
 };
 
 export function createChannels(options: ChannelsOptions): Channels {
+  const channels = new Map(Object.entries(options.channels));
+  const adapters = new Map(
+    Object.entries(options.channels).map(([channel, { adapter }]) => [
+      channel,
+      adapter,
+    ]),
+  );
   const registration = (channel: string): ChannelRegistration => {
-    if (!Object.hasOwn(options.channels, channel))
-      throw new Error(`No channel ${channel}`);
-    return options.channels[channel];
+    const found = channels.get(channel);
+    if (found === undefined) throw new Error(`No channel ${channel}`);
+    return found;
   };
-  const adapterFor = (channel: string) =>
-    Object.hasOwn(options.channels, channel)
-      ? options.channels[channel].adapter
-      : undefined;
+  const adapterFor = (channel: string) => adapters.get(channel);
   const report = reporter(options.onReport);
   const Send = defineSendTask(
     adapterFor,
@@ -87,13 +91,7 @@ export function createChannels(options: ChannelsOptions): Channels {
       tasks: [Send],
       hooks: [hook(GenerationTask, { afterRun: replyHook(Send) })],
     }),
-    tools: defineChannelTools(
-      send,
-      adapterFor,
-      Object.values(options.channels).some(
-        ({ adapter }) => adapter.history !== undefined,
-      ),
-    ),
+    tools: defineChannelTools(send, adapterFor),
     bind: async (tx, target, conversationId) => {
       registration(target.channel);
       await bindAddress(tx, target, conversationId);
@@ -102,8 +100,15 @@ export function createChannels(options: ChannelsOptions): Channels {
     hub: (harness, hubOptions) =>
       createHub(harness, {
         options,
+        channels,
         registration,
         adapterFor,
+        activate: (channel) => {
+          adapters.set(channel, registration(channel).adapter);
+        },
+        deactivate: (channel) => {
+          adapters.delete(channel);
+        },
         report,
         env: hubOptions?.env,
       }),

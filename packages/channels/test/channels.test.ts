@@ -643,11 +643,15 @@ describe("delivery", () => {
 });
 
 describe("busy conversations", () => {
-  async function busySetup(whenBusy?: "queue" | "steer") {
+  async function busySetup(
+    whenBusy?: "queue" | "steer",
+    channelBusy?: "queue" | "steer",
+  ) {
     const held: { gate?: ReturnType<typeof gate> } = { gate: gate() };
     const work = holdTool(held);
     const test = setup({
       extensions: [work],
+      ...(channelBusy === undefined ? {} : { channelBusy }),
       ...(whenBusy === undefined ? {} : { whenBusy }),
       respond: (text, last) =>
         last?.role === "user" && text === "start"
@@ -715,6 +719,21 @@ describe("busy conversations", () => {
     held.gate?.open();
     await harness.waitForIdle(context);
     expect(test.adapter.sent).toHaveLength(2);
+    expect(test.adapter.sent.map(({ message }) => message.parts)).toEqual([
+      [],
+      [{ type: "text", text: "answer to also this" }],
+    ]);
+    await harness.close(context);
+  });
+
+  it("uses the channel registration default", async () => {
+    const { harness, deliver, test, held } = await busySetup(
+      undefined,
+      "steer",
+    );
+    await deliver(inbound("also this", "evt-2"));
+    held.gate?.open();
+    await harness.waitForIdle(context);
     expect(test.adapter.sent.map(({ message }) => message.parts)).toEqual([
       [],
       [{ type: "text", text: "answer to also this" }],
@@ -1158,18 +1177,6 @@ describe("tools", () => {
       { channel: "web", address: "pr-1" },
     ]);
     await harness.close(context);
-  });
-
-  it("registers read_history only when an adapter supports it", () => {
-    expect(setup().channels.tools.tools?.map(({ name }) => name)).not.toContain(
-      "read_history",
-    );
-    const adapter = testAdapter();
-    adapter.history = async () => ({ content: "", truncated: false });
-    const test = setup({ channels: { web: { adapter } } });
-    expect(test.channels.tools.tools?.map(({ name }) => name)).toContain(
-      "read_history",
-    );
   });
 
   it("reads history through an owned alias without changing admission state", async () => {
@@ -2044,6 +2051,40 @@ describe("events", () => {
     (first: AssistantMessage, answer = "done"): Responder =>
     (_text, last) =>
       last?.role === "user" ? first : fauxAssistantMessage(answer);
+
+  it("starts adapters before watching their events", async () => {
+    const held: { gate?: Gate } = { gate: gate() };
+    const test = setup({
+      extensions: [holdTool(held)],
+      respond: toolThenAnswer(
+        fauxAssistantMessage(fauxToolCall("work", {}), {
+          stopReason: "toolUse",
+        }),
+      ),
+    });
+    const log: (ChannelEvent["type"] | "start")[] = [];
+    test.adapter.events = (_target, event) => {
+      log.push(event.type);
+    };
+    test.adapter.start = () => {
+      log.push("start");
+    };
+    const { harness, hub, deliver } = await test.open(new MemoryStorage());
+    const receipt = await deliver(inbound("hello", "evt-1"));
+    await eventually(async () => {
+      const state = await stateOf(hub, receipt.submissionId);
+      return state === "running";
+    });
+
+    await hub.start();
+    held.gate?.open();
+    await harness.waitForIdle(context);
+    await eventually(() => log.includes("run_ended"));
+
+    expect(log[0]).toBe("start");
+    expect(log).toContain("run_started");
+    await harness.close(context);
+  });
 
   it("reports a run's narration and tool calls in order, without the answer, keyed like the reply", async () => {
     const test = setup({

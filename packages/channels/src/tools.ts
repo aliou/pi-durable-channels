@@ -47,7 +47,6 @@ function boundedContent(content: string): {
 export function defineChannelTools(
   send: Send,
   adapterFor: AdapterLookup,
-  historyAvailable: boolean,
 ): Extension {
   const sendMessage = defineTool({
     name: "send_message",
@@ -163,12 +162,7 @@ export function defineChannelTools(
 
   return defineExtension({
     name: TOOLS_EXTENSION,
-    tools: [
-      sendMessage,
-      listAddresses,
-      ...(historyAvailable ? [readHistory] : []),
-      noReply,
-    ],
+    tools: [sendMessage, listAddresses, readHistory, noReply],
     sections: [channelsSection],
   });
 }

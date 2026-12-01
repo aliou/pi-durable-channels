@@ -1,9 +1,11 @@
+import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { JsonObject } from "@earendil-works/pi-ai";
 import type {
   AgentChange,
   ConversationId,
   ConversationInit,
+  Harness,
   SubmissionId,
 } from "@earendil-works/pi-durable";
 import type { Binding } from "./doc";
@@ -105,9 +107,30 @@ export type ChannelReport =
   | { kind: "send_failed"; channel: string; address: string; error: unknown }
   | (AdapterReport & { channel: string });
 
+export type ChannelResponse = {
+  ref: string;
+  value: JsonValue;
+  author: string;
+  requestId: string;
+};
+
+export type ResponseResult = "accepted" | "duplicate" | "not_found" | "invalid";
+
+export type Responder = (
+  harness: Harness,
+  conversationId: ConversationId,
+  response: ChannelResponse,
+  context: Context,
+) => Promise<ResponseResult>;
+
 export type AdapterStart = {
   deliver: Deliver;
   cancel(address: string): Promise<void>;
+  clear(address: string): Promise<void>;
+  compact(address: string): Promise<void>;
+  end(address: string): Promise<void>;
+  bind(address: string, conversationId: ConversationId): Promise<void>;
+  respond(address: string, response: ChannelResponse): Promise<ResponseResult>;
   binding(address: string): Promise<Binding | undefined>;
   report(report: AdapterReport): void;
   signal: AbortSignal;
@@ -152,6 +175,7 @@ export type ConversationSetup = {
 
 export type ChannelRegistration = {
   adapter: ChannelAdapter;
+  whenBusy?: BusyPolicy;
   conversation?(
     message: InboundMessage,
     source: { channel: string },
@@ -163,6 +187,7 @@ export type SendRetry = { attempts: number; baseDelayMs: number };
 export type ChannelsOptions = {
   channels: Readonly<Record<string, ChannelRegistration>>;
   whenBusy?: BusyPolicy;
+  responders?: Readonly<Record<string, Responder>>;
   retry?: SendRetry;
   onReport?(report: ChannelReport): void;
 };

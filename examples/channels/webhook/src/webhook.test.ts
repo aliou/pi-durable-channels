@@ -105,6 +105,11 @@ describe("webhook fetch", () => {
       await adapter.start?.({
         ...ctx,
         cancel: async () => undefined,
+        clear: async () => undefined,
+        compact: async () => undefined,
+        end: async () => undefined,
+        bind: async () => undefined,
+        respond: async () => "not_found",
         binding: async () => undefined,
         report: () => undefined,
         signal: new AbortController().signal,
