@@ -80,7 +80,7 @@ Start the hub after opening the Harness. On shutdown, stop the hub before closin
 
 ## Admission and bindings
 
-- `whenBusy: "queue"` is the default: a message gets its own run after the current one. `"steer"` joins the current run. Set a default on `createChannels` or override per delivery.
+- `whenBusy: "queue"` is the default: a message gets its own run after the current one. `"steer"` joins the current run. Set a default on `createChannels` or a channel registration, or override per delivery. Delivery options take precedence over the channel and global defaults.
 - `run: false` stores a message as context without starting a run or creating a conversation.
 - `create: false` permits a run only for an already-bound address or an alias whose `conversationAddress` is bound.
 - `conversationAddress` provides a same-channel fallback route when `address` is unbound. The exact binding always wins. An alias records its conversation address in `via` but keeps its own address data and reply destination. Creating through an alias binds both addresses; it never copies alias data or cursors to the canonical address.
@@ -98,7 +98,7 @@ Implement the exported `ChannelAdapter` type:
 
 | Member | Contract |
 | --- | --- |
-| `start(ctx)` | Optional. Keep `deliver`, `cancel`, and `report`; resolve once the transport is ready. A rejection fails `hub.start()` |
+| `start(ctx)` | Optional. Keep the operations the transport needs; resolve once it is ready. A rejection fails `hub.start()` |
 | `stop()` | Optional. Resolve once the transport is closed |
 | `fetch(request)` | Optional HTTP entry point, mounted by the host. Socket and polling adapters omit it |
 | `formats` | Optional list of outbound representation keys the adapter can consume |
@@ -107,7 +107,7 @@ Implement the exported `ChannelAdapter` type:
 | `fetchFile(url)` | Optional authenticated attachment download |
 | `history(request, ctx)` | Optional bounded, formatted source-history read around opaque cursors |
 
-The start context's `binding(address)` reads the calling channel's binding, including `via` and `cursor`. Its `signal` aborts during hub shutdown. The send context has its own task signal; wire it into outbound I/O. `cancel(address)` stops the run, sends, and notifications for the bound conversation.
+The start context's `binding(address)` reads the calling channel's binding, including `via` and `cursor`. Its `signal` aborts during hub shutdown. The send context has its own task signal; wire it into outbound I/O. `cancel(address)` stops the run, sends, and notifications for the bound conversation. `clear`, `compact`, and `end` match the corresponding hub operations. `bind(address, conversationId)` attaches one of the adapter's addresses to an existing conversation. Adapter operations reject after their channel is unregistered; operations admitted before unregistration finish before the adapter stops.
 
 `send` receives `addressData`, `replyContext`, and a stable `idempotencyKey`. It can return `{ addressData?, alias? }`: the data updates the binding, and an unbound alias is attached to the same conversation. Use this when an initial platform post creates the actual thread.
 
@@ -168,8 +168,10 @@ The adapter must validate a file URL's origin before sending credentials. Verify
 
 | Method | Effect |
 | --- | --- |
-| `start()` | Start adapters and the run-events watcher; a hub starts once |
+| `start()` | Start adapters, then the run-events watcher; a hub starts once |
 | `stop()` | Reject further changes, drain deliveries and events, then abort and stop transports |
+| `register(channel, registration)` | Add a channel, starting its adapter immediately when the hub has started; duplicate names throw |
+| `unregister(channel)` | Drain and stop one adapter without changing its durable bindings or other channels |
 | `deliver(channel, message, options?)` | Admit an inbound message, returning a receipt or `undefined` when ignored |
 | `bind(target, conversationId)` | Attach an address to a conversation |
 | `addresses(conversationId)` | Return all bound addresses, including aliases |
@@ -179,12 +181,30 @@ The adapter must validate a file URL's origin before sending credentials. Verify
 | `clear(key)` | Cancel, then reset context in the same conversation |
 | `compact(key)` | Compact the conversation |
 | `end(key)` | Cancel and unbind all addresses of the conversation |
+| `respond(key, response)` | Route a response to the responder named by its `ref` prefix |
 
-After `end`, another message creates a conversation only if the channel's factory accepts it.
+After `end`, another message creates a conversation only if the channel's factory accepts it. Sends to an unregistered channel remain durable tasks and retry until the channel is registered again or the retry policy exhausts them. Re-registering a channel restores access to its earlier bindings.
+
+## Responses
+
+A response answers something a conversation is waiting on. `ChannelResponse` contains `ref`, a JSON `value`, `author`, and `requestId`. The hub routes `ref` on the prefix before its first `:` and does not interpret the remainder. Configure handlers with `responders` on `createChannels`:
+
+```ts
+const channels = createChannels({
+  channels,
+  responders: {
+    "ask-user": async (harness, conversationId, response, context) => {
+      return "accepted";
+    },
+  },
+});
+```
+
+Call `hub.respond({ channel, address }, response)` from host code or `respond(address, response)` from the adapter start context. An unknown prefix or unbound address returns `not_found`. A responder returns `accepted`, `duplicate`, `not_found`, or `invalid`; it owns validation, deduplication, and resuming the waiting conversation.
 
 ## Model tools
 
-`channels.tools` adds `send_message({ channel, address, text })`, `list_addresses()`, `no_reply()`, and an address prompt section. When at least one adapter supports history, it also adds `read_history({ channel, address, after?, before? })`. Sending and listing are restricted to addresses bound to the calling conversation, including aliases. The prompt lists only canonical addresses, without `via` metadata. `send_message` queues a background notification; the final answer already goes to the inbound address.
+`channels.tools` adds `send_message({ channel, address, text })`, `list_addresses()`, `read_history({ channel, address, after?, before? })`, `no_reply()`, and an address prompt section. Sending and listing are restricted to addresses bound to the calling conversation, including aliases. The prompt lists only canonical addresses, without `via` metadata. `send_message` queues a background notification; the final answer already goes to the inbound address.
 
 `read_history` returns formatted content, an optional continuation cursor, and a truncation flag. It rejects unsupported channels and addresses outside the calling conversation, enforces the 32 KiB output bound without splitting UTF-8 text, and performs no durable writes or admission-cursor changes. Adapters control source-specific authorization and formatting; adapter failures return tool errors.
 

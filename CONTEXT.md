@@ -35,3 +35,7 @@ A durable send carries an outbound reply or notification and can repeat after a 
 ## Address data and reply context
 
 Address data is stored with an address and remains until replaced. Reply context belongs to one inbound message and accompanies its reply and run events, not every later message to that address.
+
+## Response and responder
+
+A response answers something a conversation is waiting on and carries an opaque reference, value, author, and request ID. A responder owns the reference prefix and decides whether to accept, reject, or deduplicate the response; the hub only resolves the address and routes to that responder.
