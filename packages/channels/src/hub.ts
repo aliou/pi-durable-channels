@@ -1,22 +1,16 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { copyJson } from "@earendil-works/chord/json";
 import {
-  type Conversation,
   type ConversationId,
   configure,
   type Harness,
   type SubmissionId,
 } from "@earendil-works/pi-durable";
+import { createAdapterRuntime } from "./adapter-runtime";
 import { type EnvBuilder, messageContent } from "./attachments";
 import { type BindTarget, bindAddress } from "./bind";
-import {
-  ChannelsDoc,
-  conversationAddresses,
-  deleteConversation,
-  findBinding,
-  setBinding,
-} from "./doc";
-import { type EventsWatch, watchEvents } from "./events";
+import { createConversationOperations } from "./conversation-operations";
+import { ChannelsDoc, findBinding, setBinding } from "./doc";
 import type { Reporter } from "./report";
 import type { AdapterLookup } from "./send";
 import { deliveryStatus } from "./status";
@@ -73,14 +67,6 @@ export type HubOptions = { env?: EnvBuilder };
 export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
   const tails = new Map<string, Promise<unknown>>();
   const tailChannels = new Map<string, string>();
-  const controller = new AbortController();
-  const started = new Map<
-    string,
-    { registration: ChannelRegistration; ready: Promise<void> }
-  >();
-  const transitions = new Map<string, Promise<void>>();
-  let starting: Promise<void> | undefined;
-  let watching: Promise<EventsWatch> | undefined;
   let stopping: Promise<void> | undefined;
 
   function serial<T>(key: AddressKey, run: () => Promise<T>): Promise<T> {
@@ -224,76 +210,11 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
     );
   };
 
-  async function bind(target: BindTarget, conversationId: ConversationId) {
-    setup.registration(target.channel);
-    return serial(target, () =>
-      harness.commit((tx) => bindAddress(tx, target, conversationId), context),
-    );
-  }
-
-  function atAddress(
-    key: AddressKey,
-    run: (conversation: Conversation) => Promise<void>,
-  ): Promise<void> {
-    return serial(key, async () => {
-      const state = await harness.snapshot(ChannelsDoc, context);
-      const binding = findBinding(state, key);
-      if (binding === undefined) return;
-      const conversation = await harness.conversation(
-        binding.conversationId,
-        context,
-      );
-      if (conversation !== undefined) await run(conversation);
-    });
-  }
-
-  const cancel = (conversation: Conversation) =>
-    conversation.abort(context, { background: true });
-  const cancelAt = (key: AddressKey) => atAddress(key, cancel);
-  const clear = (key: AddressKey) =>
-    atAddress(key, async (conversation) => {
-      await cancel(conversation);
-      await conversation.reset(undefined, context);
-    });
-  const compact = (key: AddressKey) =>
-    atAddress(key, async (conversation) => {
-      await conversation.compact(undefined, context);
-    });
-  const end = (key: AddressKey) =>
-    atAddress(key, async (conversation) => {
-      await cancel(conversation);
-      await harness.commit(async (tx) => {
-        const state = await tx.doc(ChannelsDoc);
-        deleteConversation(state, conversation.id);
-      }, context);
-    });
-
-  async function respond(
-    key: AddressKey,
-    response: ChannelResponse,
-  ): Promise<ResponseResult> {
-    return serial(key, async () => {
-      const responders = setup.options.responders;
-      const prefix = response.ref.split(":", 1)[0];
-      if (responders === undefined || !Object.hasOwn(responders, prefix))
-        return "not_found";
-      const responder = responders[prefix];
-      const state = await harness.snapshot(ChannelsDoc, context);
-      const binding = findBinding(state, key);
-      if (binding === undefined) return "not_found";
-      return responder(harness, binding.conversationId, response, context);
-    });
-  }
-
-  async function addresses(conversationId: ConversationId) {
-    const state = await harness.snapshot(ChannelsDoc, context);
-    return conversationAddresses(state, conversationId);
-  }
-
-  async function conversationOf(key: AddressKey) {
-    const state = await harness.snapshot(ChannelsDoc, context);
-    return findBinding(state, key)?.conversationId;
-  }
+  const operations = createConversationOperations(harness, {
+    registration: setup.registration,
+    responders: setup.options.responders,
+    serial,
+  });
 
   function adapterContext(channel: string, signal: AbortSignal) {
     async function command<T>(run: () => Promise<T>): Promise<T> {
@@ -304,15 +225,17 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
       deliver: (message: InboundMessage, options?: DeliverOptions) =>
         deliver(channel, message, options),
       cancel: (address: string) =>
-        command(() => cancelAt({ channel, address })),
-      clear: (address: string) => command(() => clear({ channel, address })),
+        command(() => operations.cancel({ channel, address })),
+      clear: (address: string) =>
+        command(() => operations.clear({ channel, address })),
       compact: (address: string) =>
-        command(() => compact({ channel, address })),
-      end: (address: string) => command(() => end({ channel, address })),
+        command(() => operations.compact({ channel, address })),
+      end: (address: string) =>
+        command(() => operations.end({ channel, address })),
       bind: (address: string, conversationId: ConversationId) =>
-        command(() => bind({ channel, address }, conversationId)),
+        command(() => operations.bind({ channel, address }, conversationId)),
       respond: (address: string, response: ChannelResponse) =>
-        command(() => respond({ channel, address }, response)),
+        command(() => operations.respond({ channel, address }, response)),
       binding: async (address: string) => {
         const state = await harness.snapshot(ChannelsDoc, context);
         return findBinding(state, { channel, address });
@@ -332,164 +255,29 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
     );
   }
 
-  async function ensureWatcher(registration: ChannelRegistration) {
-    if (registration.adapter.events === undefined) return;
-    watching ??= watchEvents(harness, setup.adapterFor, setup.report);
-    await watching;
-  }
-
-  async function startAdapter(
-    channel: string,
-    registration: ChannelRegistration,
-  ): Promise<void> {
-    if (setup.channels.get(channel) !== registration) return;
-    await registration.adapter.start?.(
-      adapterContext(channel, controller.signal),
-    );
-    if (setup.channels.get(channel) === registration) setup.activate(channel);
-  }
-
-  function launch(
-    channel: string,
-    registration: ChannelRegistration,
-  ): Promise<void> {
-    const existing = started.get(channel);
-    if (existing?.registration === registration) return existing.ready;
-    const ready = startAdapter(channel, registration);
-    started.set(channel, { registration, ready });
-    return ready;
-  }
-
-  async function startAll(): Promise<void> {
-    const registrations = [...setup.channels];
-    await Promise.all(
-      registrations.map(([channel, registration]) =>
-        launch(channel, registration),
-      ),
-    );
-    await Promise.all(
-      registrations.map(([, registration]) => ensureWatcher(registration)),
-    );
-  }
-
-  function start(): Promise<void> {
-    if (starting !== undefined || stopping !== undefined)
-      return Promise.reject(new Error("Channels hub can only start once"));
-    starting = startAll();
-    return starting;
-  }
-
-  function transition(
-    channel: string,
-    run: () => Promise<void>,
-  ): Promise<void> {
-    const previous = transitions.get(channel) ?? Promise.resolve();
-    const result = previous.catch(() => undefined).then(run);
-    transitions.set(channel, result);
-    void result.then(
-      () => {
-        if (transitions.get(channel) === result) transitions.delete(channel);
-      },
-      () => {
-        if (transitions.get(channel) === result) transitions.delete(channel);
-      },
-    );
-    return result;
-  }
-
-  async function add(
-    channel: string,
-    registration: ChannelRegistration,
-  ): Promise<void> {
-    if (stopping !== undefined) throw new Error("Channels hub is stopped");
-    if (setup.channels.has(channel))
-      throw new Error(`Channel ${channel} exists`);
-    setup.channels.set(channel, registration);
-    setup.deactivate(channel);
-    if (starting === undefined) return;
-    try {
-      await launch(channel, registration);
-      await ensureWatcher(registration);
-    } catch (error) {
-      if (setup.channels.get(channel) === registration)
-        setup.channels.delete(channel);
-      if (started.get(channel)?.registration === registration)
-        started.delete(channel);
-      await Promise.resolve()
-        .then(() => registration.adapter.stop?.())
-        .catch(() => undefined);
-      throw error;
-    }
-  }
-
-  function register(
-    channel: string,
-    registration: ChannelRegistration,
-  ): Promise<void> {
-    return transition(channel, () => add(channel, registration));
-  }
-
-  async function remove(channel: string): Promise<void> {
-    if (stopping !== undefined) throw new Error("Channels hub is stopped");
-    if (setup.channels.get(channel) === undefined) return;
-    setup.channels.delete(channel);
-    setup.deactivate(channel);
-    const current = started.get(channel);
-    if (current === undefined) return;
-    await current.ready.catch(() => undefined);
-    await drain(channel);
-    try {
-      await current.registration.adapter.stop?.();
-    } finally {
-      if (started.get(channel) === current) started.delete(channel);
-    }
-  }
-
-  function unregister(channel: string): Promise<void> {
-    return transition(channel, () => remove(channel));
-  }
-
-  async function stopAdapters(): Promise<void> {
-    await starting?.catch(() => undefined);
-    await Promise.all(
-      [...transitions.values()].map((pending) =>
-        pending.catch(() => undefined),
-      ),
-    );
-    await Promise.all(
-      [...started.values()].map(({ ready }) => ready.catch(() => undefined)),
-    );
-    await drain();
-    const watcher = await watching;
-    await watcher?.stop();
-    controller.abort();
-    if (starting === undefined) return;
-    await Promise.all(
-      [...started.values()].map(({ registration }) =>
-        registration.adapter.stop?.(),
-      ),
-    );
-  }
+  const runtime = createAdapterRuntime(harness, {
+    channels: setup.channels,
+    adapterFor: setup.adapterFor,
+    activate: setup.activate,
+    deactivate: setup.deactivate,
+    report: setup.report,
+    stopped: () => stopping !== undefined,
+    context: adapterContext,
+    drain,
+  });
 
   function stop(): Promise<void> {
-    stopping ??= stopAdapters();
+    stopping ??= runtime.stop();
     return stopping;
   }
 
   return {
-    start,
+    start: runtime.start,
     stop,
-    register,
-    unregister,
+    register: runtime.register,
+    unregister: runtime.unregister,
     deliver,
-    bind,
-    cancel: cancelAt,
-    clear,
-    compact,
-    end,
-    respond,
-    addresses,
-    conversationOf,
+    ...operations,
     status: (deliveryId) => deliveryStatus(harness, deliveryId),
   };
 }

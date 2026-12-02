@@ -40,6 +40,7 @@
     "@earendil-works/pi-schema": "catalog:"
   },
   "devDependencies": {
+    "@aliou/pi-durable-testing": "workspace:*",
     "vitest": "^5.1.0"
   }
 }
