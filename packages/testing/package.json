@@ -1,0 +1,24 @@
+{
+  "name": "@aliou/pi-durable-testing",
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "test": "echo \"no tests\""
+  },
+  "devDependencies": {
+    "@earendil-works/chord": "catalog:",
+    "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-durable": "catalog:",
+    "@earendil-works/pi-schema": "catalog:",
+    "vitest": "^5.1.0"
+  },
+  "peerDependencies": {
+    "vitest": "^5.1.0"
+  }
+}

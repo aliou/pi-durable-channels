@@ -5,6 +5,7 @@
   "fixed": [["@aliou/pi-durable-channels", "@aliou/pi-durable-channels-slack"]],
   "linked": [],
   "ignore": [
+    "@aliou/pi-durable-testing",
     "@examples/github-channel",
     "@examples/webhook-channel",
     "@examples/generic-webhook-agent",
