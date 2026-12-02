@@ -1,18 +1,18 @@
 # pi-durable-channels
 
-Durable messaging for [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable) hosts. Connect platform messages to persistent conversations, queue or steer messages while an agent works, and send replies through durable tasks that resume after a crash.
+Durable messaging for [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable) hosts. Connect platform messages to persistent conversations, queue or steer messages while an agent works, and deliver replies through durable tasks that resume after a crash.
 
-This is a pi-durable Harness extension, not a Pi coding-agent extension. Bring an adapter for your platform; the package handles bindings, deduplication, replies, retries, and conversation-scoped messaging tools.
+This is a pi-durable Harness extension, not a Pi coding-agent extension. Adapters own platform transports; the core owns address bindings, inbound deduplication, retries, and conversation-scoped messaging tools.
 
-See [the package README](packages/channels/README.md) for installation, a complete quick start, and the adapter and hub APIs.
+## Start here
+
+Read the [core package guide](packages/channels/README.md) for installation, a runnable quick start, host registration, and the adapter and hub APIs.
+
+Use the published [Slack adapter](packages/slack/README.md) for Socket Mode or HTTP events, thread replies, session status, and tool-call timelines. To build another integration, follow the adapter contract in the core guide and use the example adapters as starting points.
 
 ## Examples
 
-The [examples guide](examples/README.md) covers setup and commands. Example adapters and agents are private workspace packages; copy and adapt them for your host.
-
-Published adapters:
-
-- [Slack](packages/slack/README.md): Socket Mode or HTTP events, thread replies, status, and tool-call timelines.
+The [examples guide](examples/README.md) covers setup and commands. These examples are private workspace packages; copy and adapt them for your host.
 
 Example adapters:
 
@@ -37,9 +37,7 @@ nix develop -c pnpm test
 nix develop -c pnpm lint
 ```
 
-Build before typechecking; examples consume the package's generated declarations. Add a changeset with `pnpm changeset` for releasable changes.
-
-Public packages under `packages/*` are discovered automatically for staging. Each package supplies its own manifest, README, license, changelog, and build/check/test scripts. Configure npm trusted publishing for each package; no per-package workflow entry is needed. GitHub release tags use `<package-name>@<version>`.
+Build before typechecking; examples consume the packages' generated declarations. Add a changeset with `pnpm changeset` for releasable changes.
 
 ## License
 
