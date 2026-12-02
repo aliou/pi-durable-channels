@@ -10,7 +10,7 @@ Run commands from the repository root. Build before workspace typechecking: exam
 
 - Acknowledge inbound messages only after durable admission. Outbound sends are at least once; preserve their idempotency keys across retries and recovery.
 - Treat document, entry, task, and extension names as persisted identifiers when changing storage or restart behavior.
-- Do not add Pi coding-agent discovery metadata or installation instructions.
+- Do not add Pi coding-agent discovery metadata or instruct users to install this as a Pi coding-agent extension.
 
 ## Documentation and releases
 
@@ -18,4 +18,4 @@ Run commands from the repository root. Build before workspace typechecking: exam
 - When changing delivery, tools, or adapter behavior, read and update `packages/channels/README.md`. Update the root `README.md` when example workflows or development setup change.
 - When writing adapters, read `skills/writing-channel-adapters/SKILL.md` for transport security and acknowledgement requirements.
 - Add release notes with `pnpm changeset`; let the release PR update package versions and changelogs. Public packages under `packages/*` are discovered automatically. The workflow stages on npm; promotion is manual.
-- Active plans belong in `.agents/plans/`; useful completed snapshots may go in `.agents/plans/archive/`. Current behavior belongs in the package README, not plans.
+- Active plans belong in `.agents/plans/`; useful completed snapshots may go in `.agents/plans/archive/`. Current behavior belongs in living documentation, not plans.
