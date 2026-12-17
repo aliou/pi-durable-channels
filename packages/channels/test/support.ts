@@ -121,6 +121,9 @@ export function setup(options: SetupOptions = {}) {
     ...(options.responders === undefined
       ? {}
       : { responders: options.responders }),
+    ...(options.isWritable === undefined
+      ? {}
+      : { isWritable: options.isWritable }),
   };
   const channels = createChannels(channelsOptions);
   const state = { respond: options.respond ?? echo };

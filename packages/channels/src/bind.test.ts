@@ -1,6 +1,7 @@
 import { context, MODEL } from "@aliou/pi-durable-testing";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import {
+  type ConversationId,
   defineExtension,
   defineTool,
   MemoryStorage,
@@ -8,8 +9,51 @@ import {
 import { obj } from "@earendil-works/pi-schema";
 import { describe, expect, it } from "vitest";
 import { createWeb, inbound, setup, testAdapter } from "../test/support";
+import { ChannelsDoc, ConversationReadOnlyError } from "./index";
 
 describe("binding", () => {
+  it("guards both bind APIs without masking registration or binding conflicts", async () => {
+    const denied = new Set<ConversationId>();
+    const test = setup({
+      isWritable: ({ conversationId }) => !denied.has(conversationId),
+    });
+    const { harness, hub, deliver } = await test.open(new MemoryStorage());
+    const first = await deliver(inbound("one", "evt-1"));
+    const other = await deliver(inbound("two", "evt-2", { address: "other" }));
+    await harness.waitForIdle(context);
+    const target = {
+      channel: "web",
+      address: "alias",
+      addressData: { source: "test" },
+    };
+    const before = await harness.snapshot(ChannelsDoc, context);
+    denied.add(first.conversationId);
+    await expect(hub.bind(target, first.conversationId)).rejects.toBeInstanceOf(
+      ConversationReadOnlyError,
+    );
+    await expect(
+      harness.commit(
+        (tx) => test.channels.bind(tx, target, first.conversationId),
+        context,
+      ),
+    ).rejects.toBeInstanceOf(ConversationReadOnlyError);
+    await expect(
+      hub.bind({ ...target, address: "other" }, first.conversationId),
+    ).rejects.toThrow("belongs to another conversation");
+    await expect(
+      hub.bind({ ...target, channel: "missing" }, first.conversationId),
+    ).rejects.toThrow("No channel missing");
+    await expect(harness.snapshot(ChannelsDoc, context)).resolves.toEqual(
+      before,
+    );
+    await hub.bind(target, other.conversationId);
+    denied.clear();
+    await expect(hub.conversationOf(target)).resolves.toBe(
+      other.conversationId,
+    );
+    await harness.close(context);
+  });
+
   it("routes a bound address to an existing conversation and refuses to move it", async () => {
     const test = setup();
     const { harness, hub, deliver } = await test.open(new MemoryStorage());

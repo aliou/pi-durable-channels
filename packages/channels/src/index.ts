@@ -41,4 +41,6 @@ export type {
   SendContext,
   SendResult,
   SendRetry,
+  WritableContext,
 } from "./types";
+export { ConversationReadOnlyError } from "./writable";

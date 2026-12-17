@@ -27,6 +27,7 @@ import type {
   InboundMessage,
   ResponseResult,
 } from "./types";
+import { assertWritable } from "./writable";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -65,6 +66,7 @@ export type HubSetup = {
 export type HubOptions = { env?: EnvBuilder };
 
 export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
+  const { isWritable } = setup.options;
   const tails = new Map<string, Promise<unknown>>();
   const tailChannels = new Map<string, string>();
   let stopping: Promise<void> | undefined;
@@ -87,25 +89,24 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
 
   async function conversationFor(
     key: AddressKey,
+    canonical: AddressKey,
     message: InboundMessage,
     registration: ChannelRegistration,
     create: boolean,
   ): Promise<ConversationId | undefined> {
-    const canonical = {
-      channel: key.channel,
-      address: message.conversationAddress ?? key.address,
-    };
     const factory = create ? registration.conversation : undefined;
     return harness.commit(async (tx) => {
       const state = await tx.doc(ChannelsDoc);
       const existing = findBinding(state, key);
-      if (existing !== undefined) return existing.conversationId;
-      const bound = findBinding(state, canonical);
+      const bound = existing ?? findBinding(state, canonical);
       if (bound !== undefined) {
-        setBinding(state, key, {
-          conversationId: bound.conversationId,
-          via: canonical.address,
-        });
+        if (isWritable !== undefined)
+          await assertWritable(isWritable, tx, key, bound.conversationId);
+        else if (existing === undefined)
+          setBinding(state, key, {
+            conversationId: bound.conversationId,
+            via: canonical.address,
+          });
         return bound.conversationId;
       }
       const created = factory?.(message, { channel: key.channel });
@@ -115,8 +116,10 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
       });
       await configure(tx, record.id, created.agent ?? {});
       await created.init?.(tx, record.id);
+      if (isWritable !== undefined)
+        await assertWritable(isWritable, tx, key, record.id);
       await bindAddress(tx, canonical, record.id);
-      if (key.address !== canonical.address)
+      if (isWritable === undefined && key.address !== canonical.address)
         setBinding(state, key, {
           conversationId: record.id,
           via: canonical.address,
@@ -127,6 +130,7 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
 
   async function admit(
     key: AddressKey,
+    canonical: AddressKey,
     message: InboundMessage,
     registration: ChannelRegistration,
     options: Required<DeliverOptions>,
@@ -146,18 +150,29 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
       context,
     );
     const admitted = await harness.commit(async (tx) => {
+      const state =
+        isWritable === undefined ? undefined : await tx.doc(ChannelsDoc);
+      const exact = state === undefined ? undefined : findBinding(state, key);
+      if (isWritable !== undefined && state !== undefined) {
+        const bound = exact ?? findBinding(state, canonical);
+        if (bound?.conversationId !== conversationId)
+          throw new Error(`Stale binding for ${key.channel}:${key.address}`);
+        await assertWritable(isWritable, tx, key, conversationId);
+      }
       const known = await tx.submissionByRequest(
         conversationId,
         message.requestId,
       );
+      if (state !== undefined && exact === undefined)
+        setBinding(state, key, { conversationId, via: canonical.address });
       if (known !== undefined)
         return { submissionId: known.id, duplicate: true };
-      const state = await tx.doc(ChannelsDoc);
-      const stored = findBinding(state, key);
+      const bindings = state === undefined ? await tx.doc(ChannelsDoc) : state;
+      const stored = findBinding(bindings, key);
       if (message.addressData !== undefined || message.cursor !== undefined) {
         const addressData = message.addressData ?? stored?.addressData;
         const cursor = message.cursor ?? stored?.cursor;
-        setBinding(state, key, {
+        setBinding(bindings, key, {
           conversationId,
           ...(addressData === undefined ? {} : { addressData }),
           ...(stored?.via === undefined ? {} : { via: stored.via }),
@@ -171,6 +186,8 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
       const data = messageData(key, message, addressData);
       const draft = submission(message.requestId, content, data, options);
       const submissionId = await conversation.admit(tx, draft);
+      if (isWritable !== undefined)
+        await assertWritable(isWritable, tx, key, conversationId);
       return { submissionId, duplicate: false };
     }, context);
     setup.report({ kind: "admitted", ...key, conversationId, ...admitted });
@@ -196,6 +213,7 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
     const conversationId = await serial(canonical, () =>
       conversationFor(
         key,
+        canonical,
         message,
         registration,
         resolved.run && resolved.create,
@@ -206,13 +224,14 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
       return undefined;
     }
     return serial(key, () =>
-      admit(key, message, registration, resolved, conversationId),
+      admit(key, canonical, message, registration, resolved, conversationId),
     );
   };
 
   const operations = createConversationOperations(harness, {
     registration: setup.registration,
     responders: setup.options.responders,
+    isWritable,
     serial,
   });
 

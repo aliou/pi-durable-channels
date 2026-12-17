@@ -9,20 +9,165 @@ import {
   textOf,
 } from "@aliou/pi-durable-testing";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { AgentDoc, defineDoc, MemoryStorage } from "@earendil-works/pi-durable";
+import {
+  AgentDoc,
+  type ConversationId,
+  defineDoc,
+  MemoryStorage,
+} from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import {
   accepted,
   createWeb,
   inbound,
   setup,
+  startedAdapter,
   stateOf,
   testAdapter,
 } from "../test/support";
 import type { AdapterStart } from "./index";
-import { ChannelsDoc, findBinding } from "./index";
+import { ChannelsDoc, ConversationReadOnlyError, findBinding } from "./index";
 
 describe("delivery", () => {
+  it("rolls back a submission when the final policy check refuses it", async () => {
+    const test = setup({
+      isWritable: async ({ reader, channel, address }) => {
+        const bindings = await reader.doc(ChannelsDoc);
+        return findBinding(bindings, { channel, address })?.cursor !== "denied";
+      },
+    });
+    const storage = new MemoryStorage();
+    const { harness, hub } = await test.open(storage);
+    const message = inbound("one", "evt-1", {
+      conversationAddress: "canonical",
+      cursor: "denied",
+      addressData: { source: "test" },
+    });
+    await expect(hub.deliver("web", message)).rejects.toBeInstanceOf(
+      ConversationReadOnlyError,
+    );
+    const canonical = { channel: "web", address: "canonical" };
+    const id = await hub.conversationOf(canonical);
+    if (id === undefined) throw new Error("creation did not commit");
+    await expect(hub.addresses(id)).resolves.toEqual([canonical]);
+    const conversation = await conversationOf(harness, id);
+    const entries = await entriesOf(conversation);
+    expect(entries.some(({ kind }) => kind === "channel.message")).toBe(false);
+    const submissions = await storage.scanSubmissions(
+      {},
+      10,
+      undefined,
+      context,
+    );
+    expect(submissions.items).toEqual([]);
+    expect(test.channelReports).toEqual([]);
+    await harness.close(context);
+  });
+
+  it("checks the requested address and resolved conversation through both entry points", async () => {
+    const { adapter, started } = startedAdapter();
+    const denied = new Set<ConversationId>();
+    const test = setup({
+      adapter,
+      isWritable: ({ conversationId }) => !denied.has(conversationId),
+    });
+    const { harness, hub, deliver } = await test.open(new MemoryStorage());
+    await hub.start();
+    const first = await deliver(inbound("one", "evt-1"));
+    const second = await deliver(inbound("two", "evt-2", { address: "other" }));
+    denied.add(first.conversationId);
+    await expect(
+      hub.deliver(
+        "web",
+        inbound("one", "evt-1", { conversationAddress: "other" }),
+        {
+          run: false,
+          whenBusy: "steer",
+        },
+      ),
+    ).rejects.toMatchObject({
+      name: "ConversationReadOnlyError",
+      code: "conversation_read_only",
+      channel: "web",
+      address: "thread-1",
+      conversationId: first.conversationId,
+    });
+    const alias = inbound("one", "evt-1", {
+      address: "alias",
+      conversationAddress: "thread-1",
+    });
+    await expect(
+      started().deliver(alias, { create: false, whenBusy: "queue" }),
+    ).rejects.toBeInstanceOf(ConversationReadOnlyError);
+    await expect(started().binding("alias")).resolves.toBeUndefined();
+    await expect(
+      started().deliver(inbound("missing", "evt-3", { address: "missing" }), {
+        create: false,
+      }),
+    ).resolves.toBeUndefined();
+    const allowed = await deliver(
+      inbound("allowed", "evt-4", { address: "other" }),
+    );
+    expect(allowed.conversationId).toBe(second.conversationId);
+    denied.clear();
+    await expect(started().deliver(alias, { create: false })).resolves.toEqual(
+      first,
+    );
+    await expect(started().binding("alias")).resolves.toEqual({
+      conversationId: first.conversationId,
+      via: "thread-1",
+    });
+    await harness.waitForIdle(context);
+    await hub.stop();
+    await harness.close(context);
+  });
+
+  it("reads initialized documents and rolls back denied creation", async () => {
+    const Policy = defineDoc<{ writable: boolean }>({
+      kind: "test.channel-policy",
+      version: 1,
+      scope: "conversation",
+      history: "latest",
+      fork: "current",
+      initial: () => ({ writable: true }),
+      checkpointWhen: () => false,
+    });
+    const test = setup({
+      conversation: () => ({
+        ...createWeb(),
+        init: async (tx, id) => {
+          const policy = await tx.doc(Policy, id);
+          policy.writable = false;
+        },
+      }),
+      isWritable: async ({ reader, conversationId }) => {
+        const policy = await reader.doc(Policy, conversationId);
+        return policy.writable;
+      },
+    });
+    const { harness, hub } = await test.open(new MemoryStorage());
+    await expect(
+      hub.deliver(
+        "web",
+        inbound("one", "evt-1", {
+          conversationAddress: "canonical",
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ConversationReadOnlyError);
+    const conversations = await harness.commit(
+      (tx) => tx.scanConversations({}, 10),
+      context,
+    );
+    expect(conversations.items).toEqual([]);
+    await expect(
+      hub.conversationOf({ channel: "web", address: "canonical" }),
+    ).resolves.toBeUndefined();
+    await expect(
+      hub.conversationOf({ channel: "web", address: "thread-1" }),
+    ).resolves.toBeUndefined();
+    await harness.close(context);
+  });
+
   it("creates a conversation for a new address with the host's config and replies to it", async () => {
     const work = holdTool({});
     const test = setup({

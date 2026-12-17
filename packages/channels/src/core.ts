@@ -94,7 +94,7 @@ export function createChannels(options: ChannelsOptions): Channels {
     tools: defineChannelTools(send, adapterFor),
     bind: async (tx, target, conversationId) => {
       registration(target.channel);
-      await bindAddress(tx, target, conversationId);
+      await bindAddress(tx, target, conversationId, options.isWritable);
     },
     send,
     hub: (harness, hubOptions) =>

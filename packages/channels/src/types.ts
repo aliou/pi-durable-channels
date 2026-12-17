@@ -7,6 +7,7 @@ import type {
   ConversationInit,
   Harness,
   SubmissionId,
+  Tx,
 } from "@earendil-works/pi-durable";
 import type { Binding } from "./doc";
 
@@ -168,6 +169,11 @@ export type ChannelAdapter = {
 
 export type AddressKey = { channel: string; address: string };
 
+export type WritableContext = AddressKey & {
+  conversationId: ConversationId;
+  reader: Pick<Tx, "doc">;
+};
+
 export type ConversationSetup = {
   agent?: AgentChange;
   init?: ConversationInit;
@@ -189,6 +195,7 @@ export type ChannelsOptions = {
   whenBusy?: BusyPolicy;
   responders?: Readonly<Record<string, Responder>>;
   retry?: SendRetry;
+  isWritable?(context: WritableContext): boolean | Promise<boolean>;
   onReport?(report: ChannelReport): void;
 };
 

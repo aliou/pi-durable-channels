@@ -5,7 +5,8 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { ChannelsDoc, findBinding, setBinding } from "./doc";
-import type { AddressKey } from "./types";
+import type { AddressKey, ChannelsOptions } from "./types";
+import { assertWritable } from "./writable";
 
 export const EXTENSION = "channels";
 
@@ -22,6 +23,7 @@ export async function bindAddress(
   tx: Tx,
   target: BindTarget,
   conversationId: ConversationId,
+  isWritable?: ChannelsOptions["isWritable"],
 ): Promise<void> {
   const state = await tx.doc(ChannelsDoc);
   const existing = findBinding(state, target);
@@ -30,6 +32,8 @@ export async function bindAddress(
       `Address ${target.address} on channel ${target.channel} belongs to another conversation`,
     );
   }
+  if (isWritable !== undefined)
+    await assertWritable(isWritable, tx, target, conversationId);
   const addressData = target.addressData ?? existing?.addressData;
   setBinding(state, target, {
     conversationId,

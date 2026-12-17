@@ -76,6 +76,10 @@ The factory returns `agent` creation defaults and an optional `init(tx, conversa
 
 If an agent selects extensions through an explicit list, binding adds `channels` to that list. Select `channels-tools` separately if the agent needs its tools. Without an explicit list, pi-durable selects installed extensions according to its defaults.
 
+Set `isWritable({ channel, address, conversationId, reader })` on `createChannels` to control writes to a resolved conversation. Without it, conversations are writable. The callback receives the requested address, even when resolution uses a fallback. Return `true` or `false`, synchronously or asynchronously. A `false` result rejects with `ConversationReadOnlyError` (`code: "conversation_read_only"`, with `channel`, `address`, and `conversationId`); exceptions from the callback propagate unchanged.
+
+Use `reader.doc()` only to read documents during the callback. It reads through the active transaction and can see provisional data written by `init`. Do not retain or mutate drafts, perform network I/O, or open another transaction. The hub can call the predicate more than once for the same operation.
+
 Start the hub after opening the Harness. On shutdown, stop the hub before closing the Harness.
 
 ## Admission and bindings
@@ -89,6 +93,8 @@ Start the hub after opening the Harness. On shutdown, stop the hub before closin
 - `deliver` resolves after admission, not after the reply. Attachments are fetched before admission and can delay acknowledgement.
 
 An address identifies a destination within a channel, such as a Slack thread. Several addresses can bind to the same conversation, but an address belongs to only one conversation at a time. Bind from host code with `hub.bind(target, conversationId)`, or from a tool's commit with `channels.bind(tx, target, api.conversationId)`. Binding an address owned by another conversation throws. Explicit binds and send-result updates preserve alias metadata and admission cursors.
+
+With `isWritable` configured, both bind APIs check the target in the binding transaction. Delivery checks before attachment I/O and checks again inside the admission transaction, including for duplicate requests. If the binding no longer resolves to the same conversation, delivery rejects rather than redirects. The admission transaction stores any missing alias and, for a fresh submission, its metadata and cursor together with the message. A final check after provisional admission can roll back all these changes; it cannot undo an attachment fetch. For a newly created conversation, a denial after `init` rolls back creation. Once creation and the canonical binding commit, a later message refusal leaves them intact.
 
 A run coalesces final replies by channel and address: only the newest input at each address carries the final answer. Earlier inputs complete with empty sends and retain their own `reply:<entry>` idempotency keys. Distinct addresses sharing a conversation each receive one answer.
 
@@ -184,6 +190,8 @@ The adapter must validate a file URL's origin before sending credentials. Verify
 | `respond(key, response)` | Route a response to the responder named by its `ref` prefix |
 
 After `end`, another message creates a conversation only if the channel's factory accepts it. Sends to an unregistered channel remain durable tasks and retry until the channel is registered again or the retry policy exhausts them. Re-registering a channel restores access to its earlier bindings.
+
+`cancel`, `clear`, `compact`, `end`, and `respond` check writability immediately before dispatch, for both hub and adapter calls. One decision admits the entire command; a later policy change does not interrupt it. Unbound addresses and missing responders keep their usual behavior. The policy does not affect reads, subscriptions, outbound sends or retries, or work already admitted.
 
 ## Responses
 

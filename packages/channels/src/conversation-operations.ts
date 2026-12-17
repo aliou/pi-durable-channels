@@ -18,6 +18,7 @@ import type {
   ChannelsOptions,
   ResponseResult,
 } from "./types";
+import { assertWritable } from "./writable";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -26,6 +27,7 @@ type Serial = <T>(key: AddressKey, run: () => Promise<T>) => Promise<T>;
 export type ConversationOperationsSetup = {
   registration(channel: string): ChannelRegistration;
   responders: ChannelsOptions["responders"];
+  isWritable: ChannelsOptions["isWritable"];
   serial: Serial;
 };
 
@@ -36,8 +38,24 @@ export function createConversationOperations(
   async function bind(target: BindTarget, conversationId: ConversationId) {
     setup.registration(target.channel);
     return setup.serial(target, () =>
-      harness.commit((tx) => bindAddress(tx, target, conversationId), context),
+      harness.commit(
+        (tx) => bindAddress(tx, target, conversationId, setup.isWritable),
+        context,
+      ),
     );
+  }
+
+  async function resolveWritable(key: AddressKey, expected?: ConversationId) {
+    const isWritable = setup.isWritable;
+    if (isWritable === undefined) return conversationOf(key);
+    return harness.commit(async (tx) => {
+      const state = await tx.doc(ChannelsDoc);
+      const id = findBinding(state, key)?.conversationId;
+      if (id === undefined || (expected !== undefined && id !== expected))
+        return undefined;
+      await assertWritable(isWritable, tx, key, id);
+      return id;
+    }, context);
   }
 
   function atAddress(
@@ -52,7 +70,12 @@ export function createConversationOperations(
         binding.conversationId,
         context,
       );
-      if (conversation !== undefined) await run(conversation);
+      if (conversation === undefined) return;
+      if (setup.isWritable !== undefined) {
+        const id = await resolveWritable(key, conversation.id);
+        if (id === undefined) return;
+      }
+      await run(conversation);
     });
   }
 
@@ -87,10 +110,9 @@ export function createConversationOperations(
       if (responders === undefined || !Object.hasOwn(responders, prefix))
         return "not_found";
       const responder = responders[prefix];
-      const state = await harness.snapshot(ChannelsDoc, context);
-      const binding = findBinding(state, key);
-      if (binding === undefined) return "not_found";
-      return responder(harness, binding.conversationId, response, context);
+      const id = await resolveWritable(key);
+      if (id === undefined) return "not_found";
+      return responder(harness, id, response, context);
     });
   }
 

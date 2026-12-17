@@ -20,6 +20,7 @@ import {
   stateOf,
   testAdapter,
 } from "../test/support";
+import { ChannelsDoc, ConversationReadOnlyError } from "./index";
 import type { ChannelResponse } from "./types";
 
 const response: ChannelResponse = {
@@ -30,6 +31,77 @@ const response: ChannelResponse = {
 };
 
 describe("adapter conversation commands", () => {
+  it("rejects commands and responses without dispatching, and still allows reads", async () => {
+    const { adapter, started } = startedAdapter();
+    const denied = new Set<ConversationId>();
+    const failure = new Error("policy failed");
+    let fail = false;
+    const dispatched: ConversationId[] = [];
+    const test = setup({
+      adapter,
+      isWritable: async ({ conversationId }) => {
+        if (fail) throw failure;
+        return !denied.has(conversationId);
+      },
+      responders: {
+        "ask-user": async (_harness, id) => {
+          dispatched.push(id);
+          return "accepted";
+        },
+      },
+    });
+    const { harness, hub, deliver } = await test.open(new MemoryStorage());
+    await hub.start();
+    const first = await deliver(inbound("one", "evt-1"));
+    const other = await deliver(inbound("two", "evt-2", { address: "other" }));
+    await harness.waitForIdle(context);
+    const key = { channel: "web", address: "thread-1" };
+    const conversation = await conversationOf(harness, first.conversationId);
+    const entries = await entriesOf(conversation);
+    const bindings = await harness.snapshot(ChannelsDoc, context);
+    denied.add(first.conversationId);
+    for (const command of ["cancel", "clear", "compact", "end"] as const) {
+      await expect(hub[command](key)).rejects.toBeInstanceOf(
+        ConversationReadOnlyError,
+      );
+      await expect(started()[command](key.address)).rejects.toBeInstanceOf(
+        ConversationReadOnlyError,
+      );
+    }
+    await expect(hub.respond(key, response)).rejects.toBeInstanceOf(
+      ConversationReadOnlyError,
+    );
+    await expect(
+      started().respond(key.address, response),
+    ).rejects.toBeInstanceOf(ConversationReadOnlyError);
+    await expect(
+      hub.respond(key, { ...response, ref: "missing:1" }),
+    ).resolves.toBe("not_found");
+    await expect(started().respond("missing", response)).resolves.toBe(
+      "not_found",
+    );
+    fail = true;
+    await expect(hub.respond(key, response)).rejects.toBe(failure);
+    fail = false;
+    expect(dispatched).toEqual([]);
+    await expect(hub.conversationOf(key)).resolves.toBe(first.conversationId);
+    await expect(hub.addresses(first.conversationId)).resolves.toEqual([key]);
+    await expect(entriesOf(conversation)).resolves.toEqual(entries);
+    await expect(harness.snapshot(ChannelsDoc, context)).resolves.toEqual(
+      bindings,
+    );
+    await expect(started().respond("other", response)).resolves.toBe(
+      "accepted",
+    );
+    denied.clear();
+    await expect(started().respond(key.address, response)).resolves.toBe(
+      "accepted",
+    );
+    expect(dispatched).toEqual([other.conversationId, first.conversationId]);
+    await hub.stop();
+    await harness.close(context);
+  });
+
   it("clears the bound conversation", async () => {
     const { adapter, started } = startedAdapter();
     const test = setup({ adapter });

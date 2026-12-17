@@ -1,11 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { context, tempDir } from "@aliou/pi-durable-testing";
+import {
+  context,
+  conversationOf,
+  entriesOf,
+  gate,
+  tempDir,
+} from "@aliou/pi-durable-testing";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import { type ConversationId, MemoryStorage } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { describe, expect, it } from "vitest";
 import { inbound, type SetupOptions, setup } from "../test/support";
+import { ChannelsDoc, ConversationReadOnlyError } from "./index";
 
 describe("attachments", () => {
   const files = [
@@ -42,6 +49,95 @@ describe("attachments", () => {
     };
     return { test, seen };
   }
+
+  it.each(["revoke", "rebind"])(
+    "rejects admission after attachment fetch on %s",
+    async (change) => {
+      const denied = new Set<ConversationId>();
+      const fetching = gate();
+      const finish = gate();
+      let fetches = 0;
+      const { test } = withFiles({
+        isWritable: ({ conversationId }) => !denied.has(conversationId),
+      });
+      test.adapter.fetchFile = async () => {
+        fetches++;
+        if (denied.size === 0) {
+          fetching.open();
+          await finish.promise;
+        }
+        return new TextEncoder().encode("notes");
+      };
+      const storage = new MemoryStorage();
+      const { harness, hub, deliver } = await test.open(storage);
+      const first = await deliver(
+        inbound("one", "evt-1", { cursor: "one", addressData: { version: 1 } }),
+      );
+      const other = await deliver(
+        inbound("two", "evt-2", { address: "other" }),
+      );
+      await deliver(
+        inbound("three", "evt-3", {
+          address: "second-alias",
+          conversationAddress: "thread-1",
+        }),
+      );
+      await harness.waitForIdle(context);
+      const conversation = await conversationOf(harness, first.conversationId);
+      const otherConversation = await conversationOf(
+        harness,
+        other.conversationId,
+      );
+      const message = {
+        ...inbound("late", "evt-late", {
+          address: "pending-alias",
+          conversationAddress: "thread-1",
+          cursor: "late",
+          addressData: { version: 2 },
+        }),
+        files: files.slice(0, 1),
+      };
+      const snapshot = async () => ({
+        bindings: await harness.snapshot(ChannelsDoc, context),
+        entries: await entriesOf(conversation),
+        otherEntries: await entriesOf(otherConversation),
+        submissions: await storage.scanSubmissions({}, 10, undefined, context),
+        reports: test.channelReports.filter(({ kind }) => kind === "admitted"),
+      });
+      denied.add(first.conversationId);
+      const before = await snapshot();
+      await expect(hub.deliver("web", message)).rejects.toBeInstanceOf(
+        ConversationReadOnlyError,
+      );
+      expect(fetches).toBe(0);
+      const afterDenial = await snapshot();
+      expect(afterDenial).toEqual(before);
+      denied.clear();
+
+      const pending = hub.deliver("web", message);
+      const rejected =
+        change === "revoke"
+          ? expect(pending).rejects.toBeInstanceOf(ConversationReadOnlyError)
+          : expect(pending).rejects.toThrow(/stale binding/i);
+      await fetching.promise;
+      if (change === "revoke") {
+        denied.add(first.conversationId);
+      } else {
+        await hub.end({ channel: "web", address: "second-alias" });
+        await hub.bind(
+          { channel: "web", address: "thread-1" },
+          other.conversationId,
+        );
+      }
+      const afterChange = await snapshot();
+      finish.open();
+      await rejected;
+      expect(fetches).toBe(1);
+      const afterFetch = await snapshot();
+      expect(afterFetch).toEqual(afterChange);
+      await harness.close(context);
+    },
+  );
 
   it("saves files in the conversation's environment and shows images", async () => {
     const cwd = await tempDir();
