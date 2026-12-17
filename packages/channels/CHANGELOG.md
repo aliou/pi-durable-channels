@@ -1,5 +1,11 @@
 # @aliou/pi-durable-channels
 
+## 0.6.0
+
+### Minor Changes
+
+- 6b324c5: Add an optional isWritable policy for channel delivery, binding, conversation commands, and responses. Denied operations reject with ConversationReadOnlyError without committing changes or dispatching commands.
+
 ## 0.5.0
 
 ### Minor Changes
