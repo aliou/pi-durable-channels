@@ -62,6 +62,7 @@ async function readItem(
     submissionId,
     reply,
     progress: [],
+    hasReply: false,
     outcome: "pending",
   };
   if (record.status === "unanswered") {
@@ -78,7 +79,12 @@ async function readItem(
     );
     if (send !== undefined) {
       const { state } = sendOutcome(send);
-      if (state === "done") item.outcome = "completed";
+      if (state === "done") {
+        item.outcome = "completed";
+        item.hasReply = send.input.parts.some(
+          (part) => part.text.trim() !== "",
+        );
+      }
       if (state === "failed") item.outcome = "failed";
       if (state === "aborted") item.outcome = "aborted";
     }
@@ -117,16 +123,17 @@ export function createPresentation(report: Reporter) {
           for (const [submissionId, target] of Object.entries(
             destination.submissions,
           )) {
+            const routing = copyJson(target) as PresentationTarget;
             const item = await readItem(
               tx,
               Number(submissionId) as SubmissionId,
-              target,
+              routing,
             );
             if (item === undefined) retired.add(submissionId);
             else if (item !== "queued")
               deliveries.push({
                 item,
-                target: copyJson(target) as PresentationTarget,
+                target: routing,
               });
           }
           return undefined;

@@ -107,6 +107,7 @@ it("settles both reply keys when steering coalesces the first send to empty", as
       items: [first, second].map(({ submissionId }, index) => ({
         submissionId,
         outcome: "completed",
+        hasReply: index === 1,
         reply: { idempotencyKey: adapter.sent[index]?.ctx.idempotencyKey },
       })),
     });
@@ -130,7 +131,11 @@ it.each(["completed", "failed"] as const)(
     });
     const { harness, hub, deliver } = await test.open(new MemoryStorage());
     try {
-      const receipt = await deliver(inbound("hello", "a"));
+      const routing = {
+        addressData: { alias: "remote" },
+        replyContext: { owner: "user" },
+      };
+      const receipt = await deliver(inbound("hello", "a", routing));
       const duplicate = await deliver(inbound("hello", "a"));
       await deliver(inbound("note", "note"), { run: false });
       await harness.waitForIdle(context);
@@ -151,7 +156,12 @@ it.each(["completed", "failed"] as const)(
         {
           busy: false,
           items: [
-            { submissionId: receipt.submissionId, outcome, progress: [] },
+            {
+              submissionId: receipt.submissionId,
+              outcome,
+              progress: [],
+              reply: routing,
+            },
           ],
         },
       ]);

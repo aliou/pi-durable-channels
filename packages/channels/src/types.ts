@@ -93,6 +93,7 @@ export type PresentationItem = {
   submissionId: SubmissionId;
   reply?: ReplyTarget;
   outcome: "pending" | "completed" | "failed" | "aborted";
+  hasReply: boolean;
   progress: readonly ChannelEvent[];
 };
 

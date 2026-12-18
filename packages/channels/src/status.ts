@@ -8,12 +8,12 @@ import type {
   Tx,
 } from "@earendil-works/pi-durable";
 import { replyKey } from "./hook";
-import { SEND_TASK } from "./send";
+import { SEND_TASK, type SendInput } from "./send";
 import type { DeliveryStatus } from "./types";
 
 const context = BACKGROUND_CONTEXT;
 
-type SendRecord = TaskRecord<{ idempotencyKey: string }, unknown, unknown>;
+type SendRecord = TaskRecord<SendInput, unknown, unknown>;
 
 export function sendOutcome(task: SendRecord): DeliveryStatus {
   if (task.state.status !== "terminal") return { state: "sending" };
