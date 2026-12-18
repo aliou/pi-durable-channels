@@ -77,17 +77,21 @@ const holdTool = defineExtension({
   ],
 });
 
-const lookTool = defineExtension({
-  name: "test-look",
-  tools: [
-    defineTool({
-      name: "look",
-      description: "Look at a file",
-      parameters: obj({ file: str() }),
-      execute: async () => ({ output: [{ type: "text", text: "seen" }] }),
-    }),
-  ],
-});
+const lookTool = (beforeLook: (file: string) => Promise<void>) =>
+  defineExtension({
+    name: "test-look",
+    tools: [
+      defineTool({
+        name: "look",
+        description: "Look at a file",
+        parameters: obj({ file: str() }),
+        execute: async ({ file }) => {
+          await beforeLook(file);
+          return { output: [{ type: "text", text: "seen" }] };
+        },
+      }),
+    ],
+  });
 
 type Seen = { texts: string[][]; images: string[] };
 
@@ -363,10 +367,17 @@ describe("slack channel end to end", () => {
     directories.push(cwd);
     const env = new NodeExecutionEnv({ cwd });
     const reply = "Here is what I see in the picture and the report.";
+    const looked: string[] = [];
+    const gates = new Map<string, () => void>();
     const { hub, harness, calls, seen, event, origin } = await open({
       env: () => env,
       faux: { tokensPerSecond: 200, tokenSize: { min: 1, max: 1 } },
-      extensions: [lookTool],
+      extensions: [
+        lookTool(async (file) => {
+          looked.push(file);
+          await new Promise<void>((resolve) => gates.set(file, resolve));
+        }),
+      ],
       respond: (transcript) => {
         const looked = transcript.messages.filter(
           ({ role }) => role === "toolResult",
@@ -404,7 +415,20 @@ describe("slack channel end to end", () => {
       }),
     );
     expect(response.status).toBe(200);
+    for (const file of ["report.pdf", "cat.png"]) {
+      await until(
+        () =>
+          looked.includes(file) &&
+          calls.some(
+            ({ body }) =>
+              body.text === "Working…" &&
+              JSON.stringify(body.blocks).includes(`look ${file}`),
+          ),
+      );
+      gates.get(file)?.();
+    }
     await harness.waitForIdle(context);
+    await until(() => calls.some(({ body }) => body.text === "Done: 2 steps"));
 
     const [text = ""] = seen.texts.at(-1) ?? [];
     const lines = text.split("\n");
@@ -425,9 +449,9 @@ describe("slack channel end to end", () => {
       "chat.postMessage",
     ]);
     expect(used.slice(-3)).toEqual([
-      "chat.update",
       "chat.postMessage",
       "agents.sessions.setStatus",
+      "chat.update",
     ]);
     const body = (method: string) =>
       calls.find((call) => call.method === method)?.body;
@@ -510,6 +534,9 @@ describe("slack channel end to end", () => {
     await until(() =>
       calls.some(({ method }) => method === "agents.sessions.rename"),
     );
+    await until(() =>
+      calls.some(({ method }) => method === "agents.sessions.setStatus"),
+    );
     await ask("300.1", "and that?");
     await harness.waitForIdle(context);
     await event({
@@ -581,6 +608,12 @@ describe("slack channel end to end", () => {
     );
     await event(message({ thread_ts: "999.1", ts: "300.3", text: "hi" }));
     await harness.waitForIdle(context);
+    await until(() =>
+      calls.some(
+        ({ method, body }) =>
+          method === "agents.sessions.setStatus" && body.status === "active",
+      ),
+    );
 
     expect(posts(calls).map((post) => post.markdown_text)).toEqual([
       "re: <@UBOT> what broke?",
@@ -589,7 +622,7 @@ describe("slack channel end to end", () => {
     const statuses = calls
       .filter(({ method }) => method === "agents.sessions.setStatus")
       .map(({ body }) => body.status);
-    expect(statuses.slice(-2)).toEqual(["processing", "active"]);
+    expect(statuses.at(-1)).toBe("active");
     await harness.close(context);
   });
 
@@ -604,14 +637,19 @@ describe("slack channel end to end", () => {
           : fauxAssistantMessage("done"),
     });
     await hub.start();
+    held.release = undefined;
     await event(message({ channel: "D1", channel_type: "im", text: "dig in" }));
-    await until(() => held.release !== undefined);
+    await until(
+      () =>
+        held.release !== undefined &&
+        calls.some(({ body }) => body.text === "Working…"),
+    );
     const stopped = event({
       type: "agent_session_stopped",
       channel: "D1",
       thread_ts: "200.000100",
     });
-    held.release?.();
+    releaseHeld();
     const response = await stopped;
     expect(response.status).toBe(200);
     await harness.waitForIdle(context);
@@ -721,7 +759,15 @@ describe("slack channel end to end", () => {
     await hub.start();
     held.release = undefined;
     await event(message({ text: "<@UBOT> hold this" }));
-    await until(() => held.release !== undefined);
+    await until(
+      () =>
+        held.release !== undefined &&
+        calls.some(
+          ({ method, body }) =>
+            method === "agents.sessions.setStatus" &&
+            body.status === "processing",
+        ),
+    );
     const stopped = event({
       type: "agent_session_stopped",
       channel: "C1",
@@ -1066,12 +1112,8 @@ describe("slack block kit", () => {
     await send([represented("")]);
     expect(posts(calls)).toEqual([]);
     expect(
-      calls.find(({ method }) => method === "agents.sessions.setStatus")?.body,
-    ).toEqual({
-      channel_id: "D1",
-      thread_ts: "200.000100",
-      status: "active",
-    });
+      calls.some(({ method }) => method === "agents.sessions.setStatus"),
+    ).toBe(false);
   });
 
   it.each(["invalid_blocks", "invalid_blocks_format", "msg_blocks_too_long"])(
@@ -1131,7 +1173,7 @@ describe("slack block kit", () => {
     ]);
   });
 
-  it("uses the bare address reply context for decline status and naming", async () => {
+  it("uses the bare address reply context for naming without writing status from send", async () => {
     const { calls, send } = await direct({
       nameThread: async () => "Shared conversation",
     });
@@ -1146,10 +1188,8 @@ describe("slack block kit", () => {
       calls.some(({ method }) => method === "agents.sessions.rename"),
     );
     expect(
-      calls
-        .filter(({ method }) => method === "agents.sessions.setStatus")
-        .map(({ body }) => body.thread_ts),
-    ).toEqual(["200.000100", "200.000100"]);
+      calls.some(({ method }) => method === "agents.sessions.setStatus"),
+    ).toBe(false);
     expect(
       calls.find(({ method }) => method === "agents.sessions.rename")?.body,
     ).toMatchObject({ thread_ts: "200.000100", title: "Shared conversation" });
@@ -1165,22 +1205,14 @@ describe("slack block kit", () => {
     });
   });
 
-  it("finishes plans, activates the session, and names represented replies", async () => {
-    const { slack, calls, send } = await direct({
+  it("names represented replies without writing presentation from send", async () => {
+    const { calls, send } = await direct({
       nameThread: async () => "Deployment checked",
     });
     const target = {
       address: "D1:200.000100",
-      idempotencyKey: "reply:native",
       replyContext: { user: "U1", request: "Check deployment" },
     };
-    await slack.events?.(target, { type: "run_started" });
-    await slack.events?.(target, {
-      type: "tool_started",
-      id: "deploy-1",
-      name: "deploy",
-      args: { service: "api" },
-    });
     await send(
       [represented("Deployment completed.")],
       target.address,
@@ -1191,12 +1223,11 @@ describe("slack block kit", () => {
     );
 
     expect(
-      calls.find(({ method }) => method === "chat.update")?.body,
-    ).toMatchObject({ text: "Done: 1 step" });
-    const statuses = calls
-      .filter(({ method }) => method === "agents.sessions.setStatus")
-      .map(({ body }) => body.status);
-    expect(statuses).toEqual(["processing", "active"]);
+      calls.some(
+        ({ method }) =>
+          method === "agents.sessions.setStatus" || method === "chat.update",
+      ),
+    ).toBe(false);
     expect(
       calls.find(({ method }) => method === "agents.sessions.rename")?.body,
     ).toEqual({

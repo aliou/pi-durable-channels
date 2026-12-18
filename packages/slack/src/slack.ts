@@ -25,6 +25,7 @@ import { fetchSlackFile } from "./files";
 import { readHistory } from "./history";
 import { conversationMetadata } from "./metadata";
 import { createNaming, type NameThread } from "./naming";
+import { slackPresentation } from "./presentation";
 import { slackReplies } from "./reply";
 import type { SocketMode } from "./socket";
 import { slackTarget, type Thread } from "./target";
@@ -94,7 +95,7 @@ export function slackChannel(options: SlackOptions): ChannelAdapter {
         : { address: `${thread.channel}:${thread.threadTs}` }),
     });
   const naming = createNaming(call, options.nameThread, reportError);
-  const replies = slackReplies(call, naming, reportError);
+  const replies = slackReplies(call, naming);
   const files = {
     botToken: options.botToken,
     origin: options.filesUrl ?? SLACK_FILES,
@@ -265,7 +266,7 @@ export function slackChannel(options: SlackOptions): ChannelAdapter {
           },
         }),
     send: replies.send,
-    events: replies.events,
+    presentation: slackPresentation(call, naming, reportError),
     history: async (request, ctx) => {
       if (identity === undefined)
         throw new Error("Slack adapter is not started");

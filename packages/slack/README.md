@@ -101,18 +101,17 @@ inbound event
   mention → read bounded earlier history, then deliver history plus trigger
   core admits durably → acknowledge Slack
 
-events(target, event)
-  run_started → agents.sessions.setStatus processing
-  text → narration step before the tool call it explains
-  tool_started / tool_finished → create or update a folded plan
-  run_ended failed or aborted → finish the plan and update session status
-
 send(reply, ctx)
-  empty answer → discard the plan, set the session active, and post nothing
-  otherwise → finish the plan and post the complete answer in the resolved Slack thread
+  post the answer in its resolved Slack thread, or post nothing for an empty answer
+
+presentation.apply(update, ctx)
+  thread has active work → set session processing
+  no active work → set session active, or suspended after a failure
+  live progress → render narration and tool calls in a folded plan
+  settled reply → finish its plan, or remove it for an empty reply
 ```
 
-Tool-call plans post once and update at most every two seconds. Long runs do not depend on Slack streaming. A run without tool calls posts only its answer. Text next to a tool call is narration, not part of the final answer.
+Each Slack thread has one presentation worker. Plan messages belong to individual replies, so cleanup for an older reply cannot clear the thread status while a newer reply is still active. The worker stores Slack's plan message timestamps and retries updates and cleanup after restart. If Slack does not confirm creation, the worker does not blindly post another plan. Progress is best effort; a short run may finish before a plan is posted. Text next to a tool call is narration, not part of the final answer.
 
 Files download only from `https://files.slack.com`, without redirects, with a 30-second timeout and a 50 MiB default limit (`maxFileBytes`). API calls use `https://slack.com/api`, no redirects, and a 30-second timeout. `apiUrl` and `filesUrl` support tests. Answers are cut at Slack's 12,000-character `markdown_text` limit.
 
