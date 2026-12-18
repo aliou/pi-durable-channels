@@ -1,5 +1,11 @@
 # @aliou/pi-durable-channels
 
+## 0.7.2
+
+### Patch Changes
+
+- 1e5e5b7: Share the host's Pi dependencies through peer ranges covering 1.7.0 through the end of the 1.x series.
+
 ## 0.7.1
 
 ### Patch Changes
