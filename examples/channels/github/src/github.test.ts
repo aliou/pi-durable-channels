@@ -35,7 +35,10 @@ function userTexts(messages: readonly Message[]): string[] {
   });
 }
 
-async function open(routes: Parameters<typeof fakeGitHub>[0] = {}) {
+async function open(
+  routes: Parameters<typeof fakeGitHub>[0] = {},
+  beforeAnswer?: (index: number) => Promise<void>,
+) {
   const api = await fakeGitHub(routes);
   const github = githubChannel({
     auth: personalToken("ghp-test", api.apiUrl),
@@ -62,10 +65,12 @@ async function open(routes: Parameters<typeof fakeGitHub>[0] = {}) {
   faux.setResponses(
     Array.from(
       { length: 10 },
-      () => (transcript: { messages: readonly Message[] }) => {
+      () => async (transcript: { messages: readonly Message[] }) => {
+        const index = seen.length;
         const texts = userTexts(transcript.messages);
         seen.push(texts);
-        return fauxAssistantMessage(`answer ${seen.length}`);
+        if (beforeAnswer !== undefined) await beforeAnswer(index);
+        return fauxAssistantMessage(`answer ${index + 1}`);
       },
     ),
   );
@@ -220,19 +225,22 @@ describe("github channel end to end", () => {
           seen.filter((call) => call.path === path).length > 1 ? 200 : 201,
         body: { id, content: "eyes" },
       });
-    const { github, hub, harness, calls } = await open({
-      [`POST ${issue}`]: reaction(issue, 41),
-      [`DELETE ${issue}/41`]: () => ({ status: 204 }),
-      [`POST ${comment}`]: reaction(comment, 42),
-      [`DELETE ${comment}/42`]: () => ({ status: 204 }),
-    });
+    const requested = (method: string, path: string): boolean =>
+      calls.some((call) => call.method === method && call.path === path);
+    const { github, hub, harness, calls } = await open(
+      {
+        [`POST ${issue}`]: reaction(issue, 41),
+        [`DELETE ${issue}/41`]: () => ({ status: 204 }),
+        [`POST ${comment}`]: reaction(comment, 42),
+        [`DELETE ${comment}/42`]: () => ({ status: 204 }),
+      },
+      (index) => until(() => requested("POST", index === 0 ? issue : comment)),
+    );
     await hub.start();
-    const deleted = (path: string) =>
-      calls.some((call) => call.method === "DELETE" && call.path === path);
     await github(webhook("issues", payloads.issueOpened(3)));
-    await until(() => deleted(`${issue}/41`));
+    await until(() => requested("DELETE", `${issue}/41`));
     await github(webhook("issue_comment", payloads.comment(3, "still broken")));
-    await until(() => deleted(`${comment}/42`));
+    await until(() => requested("DELETE", `${comment}/42`));
 
     const writes = calls
       .filter(({ method }) => method !== "GET")

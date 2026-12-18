@@ -226,6 +226,71 @@ describe("events", () => {
     await harness.close(context);
   });
 
+  it("can miss a short run while the adapter handles an earlier event", async () => {
+    const firstWork = gate();
+    const thirdWork = gate();
+    const held: { gate?: Gate } = { gate: firstWork };
+    const firstStarted = gate();
+    const releaseEvents = gate();
+    const thirdStarted = gate();
+    const seen: Seen[] = [];
+    const work = fauxAssistantMessage(fauxToolCall("work", {}), {
+      stopReason: "toolUse",
+    });
+    const test = setup({
+      extensions: [holdTool(held)],
+      respond: (text, last) =>
+        last?.role === "user" && text !== "second"
+          ? work
+          : fauxAssistantMessage("done"),
+    });
+    test.adapter.events = async (target, event) => {
+      seen.push({ target, event });
+      if (event.type !== "run_started") return;
+      if (target.replyContext === "first") {
+        firstStarted.open();
+        await releaseEvents.promise;
+      }
+      if (target.replyContext === "third") thirdStarted.open();
+    };
+    const { harness, hub, deliver } = await test.open(new MemoryStorage());
+    try {
+      await hub.start();
+      const first = await deliver(
+        inbound("first", "evt-1", { replyContext: "first" }),
+      );
+      await firstStarted.promise;
+      firstWork.open();
+      await harness.waitForIdle(context);
+      const second = await deliver(
+        inbound("second", "evt-2", { replyContext: "second" }),
+      );
+      await harness.waitForIdle(context);
+      expect(second.conversationId).toBe(first.conversationId);
+      expect(test.adapter.sent.map(({ ctx }) => ctx.replyContext)).toEqual([
+        "first",
+        "second",
+      ]);
+
+      held.gate = thirdWork;
+      await deliver(inbound("third", "evt-3", { replyContext: "third" }));
+      releaseEvents.open();
+      await thirdStarted.promise;
+
+      expect(
+        seen
+          .filter(({ event }) => event.type === "run_started")
+          .map(({ target }) => target.replyContext),
+      ).toEqual(["first", "third"]);
+    } finally {
+      firstWork.open();
+      thirdWork.open();
+      releaseEvents.open();
+      await hub.stop();
+      await harness.close(context);
+    }
+  });
+
   it("joins the text parts of a tool result and skips its images", async () => {
     const picture = defineExtension({
       name: "test-picture",
