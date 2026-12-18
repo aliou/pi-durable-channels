@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type FakeOptions, fakeSlack, until } from "../test/fake-slack";
+import { until } from "../test/events";
+import { type PeerOptions, socketPeer } from "../test/socket-peer";
 import { type SocketModeOptions, startSocketMode } from "./socket";
 
 function gate() {
@@ -13,13 +14,12 @@ function gate() {
 }
 
 async function socketMode(
-  fake: FakeOptions = {},
+  peerOptions: PeerOptions = {},
   options: (url: string) => Partial<SocketModeOptions> = () => ({}),
 ) {
-  const slack = await fakeSlack({}, fake);
+  const { peer, url } = await socketPeer(peerOptions);
   const controller = new AbortController();
   const errors: unknown[] = [];
-  const url = `${slack.origin.replace("http", "ws")}/socket`;
   const started = startSocketMode({
     open: async () => url,
     onPayload: async () => undefined,
@@ -27,7 +27,7 @@ async function socketMode(
     signal: controller.signal,
     ...options(url),
   });
-  return { server: slack.socket, started, controller, errors };
+  return { server: peer, started, controller, errors };
 }
 
 const envelope = (id: string) => ({

@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -28,18 +30,13 @@ import {
   MemoryStorage,
 } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { obj, str } from "@earendil-works/pi-schema";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  type Call,
-  type FakeOptions,
-  fakeSlack,
-  message,
-  SECRET,
-  served,
-  signed,
-  until,
-} from "../test/fake-slack";
+import { startEmulator } from "../test/emulator";
+import { message, SECRET, served, signed, until } from "../test/events";
+import { type Call, slackWire, type WireOptions } from "../test/slack-wire";
+import { type PeerOptions, socketPeer } from "../test/socket-peer";
 import { SLACK_BLOCK_KIT, type SlackBlockKit } from "./block-kit";
 import type { NameThread } from "./naming";
 import { type SlackOptions, slackChannel } from "./slack";
@@ -122,18 +119,30 @@ type OpenOptions = {
   config?: SlackOptions["config"];
   nameThread?: NameThread;
   transport?: SlackTransport;
-  fake?: FakeOptions;
+  wire?: WireOptions;
   appId?: string;
   configToken?: string;
 };
 
 async function open(options: OpenOptions = {}) {
-  const slackApi = await fakeSlack(FILES, options.fake);
+  const slackApi = slackWire(FILES, options.wire);
+  const host = await openHost(options, {
+    ...slackApi,
+    bot: { token: "xoxb-test" },
+  });
+  return { ...host, ...slackApi };
+}
+
+async function openHost(
+  options: OpenOptions,
+  api: { apiUrl: string; bot: { token: string }; origin?: string },
+  storage: Parameters<typeof Harness.open>[0] = new MemoryStorage(),
+) {
   const slack = slackChannel({
-    botToken: "xoxb-test",
+    botToken: api.bot.token,
     transport: options.transport ?? httpEvents(SECRET),
-    apiUrl: slackApi.apiUrl,
-    filesUrl: slackApi.origin,
+    apiUrl: api.apiUrl,
+    filesUrl: api.origin,
     appId: options.appId,
     configToken: options.configToken,
     config:
@@ -177,7 +186,7 @@ async function open(options: OpenOptions = {}) {
   registry.install(channels.tools);
   for (const extension of options.extensions ?? []) registry.install(extension);
   const harness = await Harness.open(
-    new MemoryStorage(),
+    storage,
     {
       models,
       registry,
@@ -190,7 +199,7 @@ async function open(options: OpenOptions = {}) {
   const post = (request: Request) => served(slack)(request);
   const event = (body: Record<string, unknown>) =>
     post(signed({ type: "event_callback", team_id: "T1", event: body }));
-  return { post, hub, harness, seen, event, reports, slack, ...slackApi };
+  return { post, hub, harness, seen, event, reports, slack };
 }
 
 const posts = (calls: Call[]) =>
@@ -220,9 +229,9 @@ function represented(
 }
 
 async function direct(
-  options: { fake?: FakeOptions; nameThread?: NameThread } = {},
+  options: { wire?: WireOptions; nameThread?: NameThread } = {},
 ) {
-  const api = await fakeSlack({}, options.fake);
+  const api = slackWire({}, options.wire);
   const slack = slackChannel({
     botToken: "xoxb-test",
     transport: httpEvents(SECRET),
@@ -794,7 +803,7 @@ describe("slack channel end to end", () => {
     let fail = true;
     const names: (string | undefined)[] = [];
     const { hub, harness, event, calls } = await open({
-      fake: {
+      wire: {
         respond: (method, _body, fallback) => {
           if (method !== "conversations.info") return fallback;
           if (fail) {
@@ -871,7 +880,7 @@ describe("slack channel end to end", () => {
 
   it("admits passive Slack messages only in a later bounded mention batch", async () => {
     const { hub, harness, event, seen } = await open({
-      fake: {
+      wire: {
         respond: (method, _body, fallback) =>
           method === "conversations.replies"
             ? {
@@ -919,7 +928,7 @@ describe("slack channel end to end", () => {
 
   it("degrades to the trigger when history fails and keeps notices out of the model input", async () => {
     const { hub, harness, event, reports, calls, seen } = await open({
-      fake: {
+      wire: {
         respond: (method, _body, fallback) =>
           method === "conversations.replies"
             ? { ok: false, error: "missing_scope" }
@@ -1001,7 +1010,7 @@ describe("slack channel end to end", () => {
     const { hub, harness } = await open({
       appId: "A1",
       configToken: "xoxe-test",
-      fake: {
+      wire: {
         respond: (method, _body, fallback) =>
           method === "apps.manifest.export"
             ? {
@@ -1119,7 +1128,7 @@ describe("slack block kit", () => {
   it.each(["invalid_blocks", "invalid_blocks_format", "msg_blocks_too_long"])(
     "posts Markdown after Slack rejects content with %s",
     async (error) => {
-      const { calls, send } = await direct({ fake: { postErrors: [error] } });
+      const { calls, send } = await direct({ wire: { postErrors: [error] } });
       await send([represented("Deployment completed.")]);
       expect(posts(calls)).toEqual([
         {
@@ -1140,8 +1149,8 @@ describe("slack block kit", () => {
   it.each([
     ["Slack error", { postErrors: ["rate_limited"] }, "failed: rate_limited"],
     ["transport error", { postStatus: 503 }, "answered 503"],
-  ])("does not fall back after a %s", async (_, fake, error) => {
-    const { calls, send } = await direct({ fake });
+  ])("does not fall back after a %s", async (_, wire, error) => {
+    const { calls, send } = await direct({ wire });
     await expect(send([represented("Deployment completed.")])).rejects.toThrow(
       error,
     );
@@ -1238,9 +1247,256 @@ describe("slack block kit", () => {
   });
 });
 
+describe("Slack emulator delivery", () => {
+  it("closes the original Slack card after SQLite reopens without another event", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "slack-recovery-"));
+    directories.push(cwd);
+    const api = await startEmulator();
+    const openFromDisk = async (options: OpenOptions = {}) => {
+      const storage = await openNodeSqliteStorage(join(cwd, "session.sqlite"));
+      return openHost(
+        {
+          transport: socketMode(api.bot.appToken),
+          config: () => ({
+            scope: "thread",
+            trigger: "every_message",
+            context: { maxMessages: 10, maxBytes: 2000, maxFiles: 0 },
+            readTool: true,
+          }),
+          ...options,
+        },
+        api,
+        storage,
+      );
+    };
+    const stop = async ({
+      hub,
+      harness,
+    }: Awaited<ReturnType<typeof openHost>>) => {
+      await hub.stop();
+      await harness.close(context);
+    };
+    try {
+      const before = await openFromDisk({
+        extensions: [holdTool],
+        respond: ({ messages }) =>
+          messages.some(({ role }) => role === "toolResult")
+            ? fauxAssistantMessage("Reply before restart")
+            : fauxAssistantMessage(fauxToolCall("hold", {}), {
+                stopReason: "toolUse",
+              }),
+      });
+      let threadTs: string;
+      let planTs: string;
+      try {
+        await before.hub.start();
+        const root = await api.post("Hello before restart");
+        threadTs = root.ts;
+        await expect
+          .poll(() => api.thread(threadTs))
+          .toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ text: "Working…" }),
+            ]),
+          );
+        const thread = await api.thread(threadTs);
+        const card = thread.find(({ text }) => text === "Working…");
+        if (!card) throw new Error("No persisted Slack card");
+        planTs = card.ts;
+        await api.fault("chat.update");
+        releaseHeld();
+        await expect
+          .poll(() =>
+            before.reports.some((report) => report.kind === "adapter_error"),
+          )
+          .toBe(true);
+      } finally {
+        releaseHeld();
+        await stop(before);
+      }
+
+      const interrupted = await api.thread(threadTs);
+      expect(interrupted.find(({ ts }) => ts === planTs)).toMatchObject({
+        text: "Working…",
+      });
+      const reopened = await openFromDisk();
+      try {
+        await reopened.hub.start();
+        reopened.harness.resume();
+        await expect
+          .poll(() => api.thread(threadTs), { timeout: 5000 })
+          .toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({ ts: planTs, text: "Done: 1 step" }),
+              expect.objectContaining({ text: "Reply before restart" }),
+            ]),
+          );
+        const recovered = await api.thread(threadTs);
+        expect(recovered.filter(({ ts }) => ts !== threadTs)).toHaveLength(2);
+        await expect
+          .poll(async () => {
+            const { tasks } = await reopened.harness.inspect(context);
+            return tasks.filter(
+              ({ record }) =>
+                record.kind === "channels.presentation" &&
+                record.state.status !== "terminal",
+            );
+          })
+          .toEqual([]);
+      } finally {
+        await stop(reopened);
+      }
+    } finally {
+      await api.stop();
+    }
+  }, 10_000);
+
+  it.each(["Socket Mode", "signed HTTP"])(
+    "admits and replies over %s",
+    async (mode) => {
+      let receive: (request: Request) => Promise<Response>;
+      const server = createServer(async (req, res) => {
+        try {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const headers = Object.entries(req.headers).flatMap<[string, string]>(
+            ([key, value]) =>
+              value === undefined
+                ? []
+                : [[key, Array.isArray(value) ? value.join(", ") : value]],
+          );
+          const response = await receive(
+            new Request("http://localhost/slack/events", {
+              method: "POST",
+              headers,
+              body: Buffer.concat(chunks),
+            }),
+          );
+          res.writeHead(response.status, Object.fromEntries(response.headers));
+          const body = await response.text();
+          res.end(body);
+        } catch {
+          res.writeHead(500).end();
+        }
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address();
+      if (typeof address !== "object" || !address)
+        throw new Error("No receiver address");
+      let emulator: Awaited<ReturnType<typeof startEmulator>> | undefined;
+      try {
+        const api = await startEmulator(
+          mode === "signed HTTP"
+            ? {
+                eventsUrl: `http://127.0.0.1:${address.port}/slack/events`,
+                signingSecret: SECRET,
+              }
+            : undefined,
+        );
+        emulator = api;
+        const { post, hub, harness } = await openHost(
+          {
+            transport:
+              mode === "Socket Mode"
+                ? socketMode(api.bot.appToken)
+                : httpEvents(SECRET),
+            config: () => ({
+              scope: "thread",
+              trigger: "every_message",
+              context: { maxMessages: 10, maxBytes: 2000, maxFiles: 0 },
+              readTool: true,
+            }),
+            extensions: [holdTool],
+            respond: ({ messages }) =>
+              messages.some((entry) => entry.role === "toolResult")
+                ? fauxAssistantMessage("Reply from Channels")
+                : fauxAssistantMessage(fauxToolCall("hold", {}), {
+                    stopReason: "toolUse",
+                  }),
+          },
+          api,
+        );
+        receive = post;
+        try {
+          await hub.start();
+          const root = await api.post("Hello from Slack");
+          await expect
+            .poll(() => api.statuses())
+            .toEqual([
+              expect.objectContaining({
+                status: "processing",
+                thread_ts: root.ts,
+              }),
+            ]);
+          await expect
+            .poll(async () => {
+              const thread = await api.thread(root.ts);
+              return thread.some(({ text }) => text === "Working…");
+            })
+            .toBe(true);
+          const working = await api.thread(root.ts);
+          const plan = working.find(({ text }) => text === "Working…");
+          expect(plan).toBeDefined();
+          releaseHeld();
+          await expect
+            .poll(() => api.thread(root.ts))
+            .toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  text: "Reply from Channels",
+                  thread_ts: root.ts,
+                }),
+              ]),
+            );
+          await expect
+            .poll(() => api.statuses())
+            .toEqual([
+              expect.objectContaining({
+                status: "processing",
+                thread_ts: root.ts,
+              }),
+              expect.objectContaining({ status: "active", thread_ts: root.ts }),
+            ]);
+          const completed = await api.thread(root.ts);
+          expect(completed.find(({ ts }) => ts === plan?.ts)).toMatchObject({
+            text: "Done: 1 step",
+          });
+          if (mode === "Socket Mode") {
+            const deliveries = await api.deliveries();
+            expect(deliveries).toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({ acked: true, name: "message" }),
+              ]),
+            );
+          }
+        } finally {
+          releaseHeld();
+          await hub.stop();
+          await harness.close(context);
+        }
+      } finally {
+        await emulator?.stop();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+    10_000,
+  );
+});
+
 describe("slack socket mode", () => {
-  const socket = (fake: FakeOptions = {}) =>
-    open({ transport: socketMode("xapp-test"), fake });
+  const socket = async ({
+    hello,
+    dropAfterMs,
+    ...wire
+  }: WireOptions & PeerOptions = {}) => {
+    const { peer, url } = await socketPeer({ hello, dropAfterMs });
+    const host = await open({
+      transport: socketMode("xapp-test"),
+      wire: { ...wire, socketUrl: url },
+    });
+    return { ...host, socket: peer };
+  };
 
   it("is ready once Slack says hello, and stop closes the socket", async () => {
     const {

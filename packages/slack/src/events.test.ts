@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { message, SECRET, signed } from "../test/fake-slack";
+import { message, SECRET, signed } from "../test/events";
 import type { SlackConfig } from "./config";
 import {
   describeEvent,

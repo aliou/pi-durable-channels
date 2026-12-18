@@ -27,7 +27,7 @@ Runnable agents:
 
 ## Development
 
-Requires Node 24+. Run from the repository root:
+Requires Node 24+. The Slack integration tests also need Bun 1.2+ to run a local Slack emulator in a separate process. The Nix dev shell includes both; Bun is not needed to run Channels or the Slack adapter. Run from the repository root:
 
 ```sh
 nix develop -c pnpm install

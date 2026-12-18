@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fakeSlack, message } from "../test/fake-slack";
+import { message } from "../test/events";
+import { slackWire } from "../test/slack-wire";
 import { slackApi } from "./api";
 import { readHistory } from "./history";
 
@@ -8,7 +9,7 @@ const signal = () => new AbortController().signal;
 
 describe("slack history", () => {
   it("uses numeric range bounds, keeps the latest messages, and filters bot posts", async () => {
-    const api = await fakeSlack(
+    const api = slackWire(
       {},
       {
         respond: (method, _body, fallback) =>
@@ -53,7 +54,7 @@ describe("slack history", () => {
   });
 
   it("bounds files and UTF-8 bytes and reports omissions", async () => {
-    const api = await fakeSlack(
+    const api = slackWire(
       {},
       {
         respond: (method, _body, fallback) =>
@@ -98,7 +99,7 @@ describe("slack history", () => {
   });
 
   it("advances past a truncated page containing only filtered messages", async () => {
-    const api = await fakeSlack(
+    const api = slackWire(
       {},
       {
         respond: (method, _body, fallback) =>

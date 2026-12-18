@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - 'test/**'
   pull_request:
 
 concurrency:
@@ -34,6 +35,10 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
 
       - name: Test
         run: pnpm test
