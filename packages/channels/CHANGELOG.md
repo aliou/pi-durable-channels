@@ -1,5 +1,11 @@
 # @aliou/pi-durable-channels
 
+## 0.7.1
+
+### Patch Changes
+
+- 902b38c: Keep structured routing data available across presentation transactions and identify completed empty replies in presentation updates.
+
 ## 0.7.0
 
 ### Minor Changes
