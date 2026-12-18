@@ -9,7 +9,8 @@ import {
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { createWeb, inbound, setup, testAdapter } from "../test/support";
+import { testAdapter } from "../../recording/test-adapter";
+import { createWeb, inbound, setup } from "../test/support";
 import type { ChannelHistoryRequest } from "./index";
 import { ChannelsDoc, findBinding } from "./index";
 

@@ -16,15 +16,8 @@ import {
   MemoryStorage,
 } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import {
-  accepted,
-  createWeb,
-  inbound,
-  setup,
-  startedAdapter,
-  stateOf,
-  testAdapter,
-} from "../test/support";
+import { startedAdapter, testAdapter } from "../../recording/test-adapter";
+import { accepted, createWeb, inbound, setup, stateOf } from "../test/support";
 import type { AdapterStart } from "./index";
 import { ChannelsDoc, ConversationReadOnlyError, findBinding } from "./index";
 

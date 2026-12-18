@@ -16,6 +16,12 @@ import type { ChannelAdapter, ChannelEvent, ReplyTarget } from "./types";
 
 const context = BACKGROUND_CONTEXT;
 
+export type ProgressObserver = (
+  channel: string,
+  key: string,
+  event: ChannelEvent,
+) => void;
+
 type Recipient = {
   channel: string;
   adapter: ChannelAdapter;
@@ -34,8 +40,13 @@ async function notify(
   recipients: readonly Recipient[],
   event: ChannelEvent,
   report: Reporter,
+  progress: ProgressObserver | undefined,
 ): Promise<void> {
   for (const { channel, adapter, target } of recipients) {
+    if (adapter.presentation?.target({ channel, ...target }) !== undefined) {
+      progress?.(channel, target.idempotencyKey, event);
+      continue;
+    }
     await Promise.resolve()
       .then(() => adapter.events?.(target, event))
       .catch((error: unknown) =>
@@ -81,7 +92,11 @@ async function recipientsOf(
   return messages.flatMap(({ id, data }) => {
     if (!latest.has(id)) return [];
     const adapter = adapterFor(data.channel);
-    if (adapter?.events === undefined) return [];
+    if (
+      adapter === undefined ||
+      (adapter.events === undefined && adapter.presentation === undefined)
+    )
+      return [];
     const { channel, author: _author, ...target } = data;
     const idempotencyKey = replyKey(id);
     return [{ channel, adapter, target: { ...target, idempotencyKey } }];
@@ -93,6 +108,7 @@ export function runTracker(
   conversation: Conversation,
   adapterFor: AdapterLookup,
   report: Reporter,
+  progress?: ProgressObserver,
 ) {
   let run: Run | undefined;
 
@@ -112,7 +128,7 @@ export function runTracker(
     const added = current.recipients.filter(
       ({ target }) => !known.has(target.idempotencyKey),
     );
-    await notify(added, { type: "run_started" }, report);
+    await notify(added, { type: "run_started" }, report, progress);
   }
 
   async function freshEntries(current: Run) {
@@ -127,7 +143,7 @@ export function runTracker(
   async function activity(current: Run): Promise<void> {
     const entries = await freshEntries(current);
     for (const event of eventsOf(entries))
-      await notify(current.recipients, event, report);
+      await notify(current.recipients, event, report, progress);
   }
 
   async function end(live: LiveState): Promise<void> {
@@ -137,7 +153,7 @@ export function runTracker(
     await activity(ended);
     if (ended.recipients.length === 0) return;
     const event = await outcomeOf(harness, live, ended);
-    await notify(ended.recipients, event, report);
+    await notify(ended.recipients, event, report, progress);
   }
 
   return async (live: LiveState): Promise<void> => {

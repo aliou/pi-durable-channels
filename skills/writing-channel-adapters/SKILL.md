@@ -5,7 +5,7 @@ description: Write a channel adapter for @aliou/pi-durable-channels, which conne
 
 # Writing channel adapters
 
-Implement the exported `ChannelAdapter` interface. The adapter owns platform authentication, transport, event mapping, and addresses. Read `packages/channels/src/types.ts` for exact types and `packages/slack/src/` for a published adapter when useful.
+Implement the exported `ChannelAdapter` interface. The adapter owns platform authentication, transport, event mapping, and addresses. Read `packages/channels/src/types.ts` for exact types and `packages/slack/src/` for a workspace adapter when useful.
 
 ## 1. Implement the transport lifecycle
 
@@ -86,7 +86,7 @@ Report unmapped events with `ctx.report({ kind: "skipped", detail })` and callba
 - Pass `ctx.idempotencyKey` to platform deduplication when available. Retries and crash recovery preserve it.
 - Use `ctx.addressData` for destination state and `ctx.replyContext` for message-specific routing.
 - Return `{ addressData?, alias? }` when posting creates updated destination data or another address for the same conversation.
-- Return without posting when `message.parts` is empty. Clear typing indicators, streams, or other presentation state.
+- Return without posting when `message.parts` is empty. If the adapter uses `presentation`, clear remote presentation there, not in `send`.
 - Render `part.representations` only for formats listed in the adapter's `formats`; otherwise render `part.text`.
 - Do not report send errors through `ctx.report`; throwing triggers the configured retry policy.
 
@@ -97,6 +97,7 @@ Sends are at least once. If the platform cannot deduplicate, look for an earlier
 | Capability | Implementation |
 | --- | --- |
 | Live presentation | `events(target, event)` renders `run_started`, narration, tool activity, and `run_ended`; deduplicate activity by `event.id` and run boundaries by `target.idempotencyKey` |
+| Durable presentation | `presentation.target` identifies a stable platform destination; `presentation.apply` reconciles its shared status and per-reply artifacts |
 | Attachments | `fetchFile(url)` returns authenticated bytes after validating the URL origin |
 | Source history | `history(request, ctx)` returns bounded `{ content, cursor?, truncated }` around opaque `after` or `before` cursors |
 | Stop button | `ctx.cancel(address)` |
@@ -106,6 +107,8 @@ Sends are at least once. If the platform cannot deduplicate, look for an earlier
 | Interactive answer | `ctx.respond(address, response)` with `ref: "<owner>:<id>"`, a JSON value, verified author, and stable request ID |
 
 Treat events as best-effort presentation. They can be lost or repeated; the final answer arrives through `send`. Never put required delivery in `events`.
+
+Use durable presentation when something on the platform must be cleaned up after a missed event or restart. Keep `target` pure and give aliases the same key if they write the same platform status. In `apply`, use the destination's busy flag for shared status and each item's reply key for its artifacts. Use `saveState` to retain remote IDs, and make retries safe even if a previous write succeeded before a crash. Keep live progress best effort and don't write the same state from `send`. Test recovery on reopened storage and wait for recorded `apply` calls separately from `waitForIdle()`.
 
 Implement `history` only for authorized, read-only source access. Respect `request.maxBytes`, use `ctx.signal`, and do not admit messages or advance admission cursors.
 

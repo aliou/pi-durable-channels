@@ -84,6 +84,36 @@ export type ChannelEvent =
     }
   | { type: "run_ended"; outcome: "completed" | "failed" | "aborted" };
 
+export type PresentationTarget = AddressKey & {
+  addressData?: JsonValue;
+  replyContext?: JsonValue;
+};
+
+export type PresentationItem = {
+  submissionId: SubmissionId;
+  reply?: ReplyTarget;
+  outcome: "pending" | "completed" | "failed" | "aborted";
+  progress: readonly ChannelEvent[];
+};
+
+export type PresentationUpdate = {
+  key: string;
+  target: PresentationTarget;
+  busy: boolean;
+  items: readonly PresentationItem[];
+};
+
+export type PresentationContext = {
+  signal: AbortSignal;
+  state: JsonValue;
+  saveState(state: JsonValue): Promise<void>;
+};
+
+export type ChannelPresentation = {
+  target(target: PresentationTarget): string | undefined;
+  apply(update: PresentationUpdate, ctx: PresentationContext): Promise<void>;
+};
+
 export type AdapterReport =
   | { kind: "skipped"; detail: string }
   | { kind: "adapter_error"; address?: string; error: unknown };
@@ -160,6 +190,7 @@ export type ChannelAdapter = {
     ctx: SendContext,
   ): Promise<SendResult | undefined | void>;
   events?(target: ReplyTarget, event: ChannelEvent): void | Promise<void>;
+  presentation?: ChannelPresentation;
   history?(
     request: ChannelHistoryRequest,
     ctx: { signal: AbortSignal },

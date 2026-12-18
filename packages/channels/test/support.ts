@@ -20,10 +20,9 @@ import {
   type Report,
   type Storage,
 } from "@earendil-works/pi-durable";
+import { type TestAdapter, testAdapter } from "../../recording/test-adapter";
 import type {
-  AdapterStart,
   BusyPolicy,
-  ChannelAdapter,
   ChannelRegistration,
   ChannelReport,
   Channels,
@@ -31,66 +30,17 @@ import type {
   ChannelsOptions,
   DeliverOptions,
   InboundMessage,
-  OutboundMessage,
-  SendContext,
-  SendResult,
 } from "../src/index";
 import { createChannels } from "../src/index";
 
 export const createWeb = () => ({ agent: { model: MODEL } });
 
-export type Sent = {
-  message: OutboundMessage;
-  ctx: Omit<SendContext, "signal">;
-};
-
-export type TestAdapter = ChannelAdapter & {
-  sent: Sent[];
-  failures: number;
-  hold?: boolean;
-  result?: (sent: Sent) => SendResult | undefined;
-};
-
-export function testAdapter(): TestAdapter {
-  const adapter: TestAdapter = {
-    sent: [],
-    failures: 0,
-    send: async (message, { signal, ...ctx }) => {
-      adapter.sent.push({ message, ctx });
-      if (adapter.hold === true) {
-        await new Promise((_resolve, reject) =>
-          signal.addEventListener("abort", () => reject(signal.reason)),
-        );
-      }
-      if (adapter.failures > 0) {
-        adapter.failures--;
-        throw new Error("platform unavailable");
-      }
-      return adapter.result?.({ message, ctx });
-    },
-  };
-  return adapter;
-}
-
-export function startedAdapter() {
-  const adapter = testAdapter();
-  let started: AdapterStart | undefined;
-  adapter.start = (ctx) => {
-    started = ctx;
-  };
-  return {
-    adapter,
-    started: () => {
-      if (started === undefined) throw new Error("adapter did not start");
-      return started;
-    },
-  };
-}
-
 export type SetupOptions = Partial<ChannelsOptions> & {
   adapter?: TestAdapter;
   faux?: Parameters<typeof fauxProvider>[0];
   env?: HarnessOptions["env"];
+  now?: HarnessOptions["now"];
+  setTimer?: HarnessOptions["setTimer"];
   conversation?: ChannelRegistration["conversation"];
   channelBusy?: BusyPolicy;
   respond?: Responder;
@@ -156,6 +106,8 @@ export function setup(options: SetupOptions = {}) {
         settings: options.settings ?? {},
         onReport: (report) => reports.push(report),
         env: options.env,
+        now: options.now,
+        setTimer: options.setTimer,
       },
       context,
     );

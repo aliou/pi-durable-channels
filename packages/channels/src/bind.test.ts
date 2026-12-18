@@ -8,7 +8,8 @@ import {
 } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { describe, expect, it } from "vitest";
-import { createWeb, inbound, setup, testAdapter } from "../test/support";
+import { testAdapter } from "../../recording/test-adapter";
+import { createWeb, inbound, setup } from "../test/support";
 import { ChannelsDoc, ConversationReadOnlyError } from "./index";
 
 describe("binding", () => {

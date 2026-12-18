@@ -8,7 +8,7 @@ import {
   type TaskGraph,
 } from "@earendil-works/pi-durable";
 import type { Reporter } from "./report";
-import { runTracker } from "./run-tracker";
+import { type ProgressObserver, runTracker } from "./run-tracker";
 import type { AdapterLookup } from "./send";
 
 const context = BACKGROUND_CONTEXT;
@@ -25,11 +25,12 @@ async function follow(
   id: ConversationId,
   adapterFor: AdapterLookup,
   report: Reporter,
+  progress: ProgressObserver | undefined,
 ): Promise<Follower | undefined> {
   const conversation = await harness.conversation(id, context);
   const watch = await harness.watchDoc(LiveDoc, id, context);
   if (conversation === undefined || watch === undefined) return undefined;
-  const track = runTracker(harness, conversation, adapterFor, report);
+  const track = runTracker(harness, conversation, adapterFor, report, progress);
   let closing = false;
   let idle = false;
   let busy = Promise.resolve();
@@ -71,13 +72,14 @@ export async function watchEvents(
   harness: Harness,
   adapterFor: AdapterLookup,
   report: Reporter,
+  progress?: ProgressObserver,
 ): Promise<EventsWatch> {
   let stopped = false;
   const followers = new Map<ConversationId, Promise<Follower | undefined>>();
   const graph = await harness.watchTaskGraph(context);
 
   function start(id: ConversationId): void {
-    const follower = follow(harness, id, adapterFor, report);
+    const follower = follow(harness, id, adapterFor, report, progress);
     followers.set(id, follower);
     void follower.then(async (found) => {
       if (found === undefined) return followers.delete(id);

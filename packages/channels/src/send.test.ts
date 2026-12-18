@@ -17,7 +17,8 @@ import {
   type Storage,
 } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import { inbound, setup, stateOf, testAdapter } from "../test/support";
+import { testAdapter } from "../../recording/test-adapter";
+import { inbound, setup, stateOf } from "../test/support";
 import type { ChannelAdapter, OutboundPart } from "./index";
 import { defineSendTask } from "./send";
 

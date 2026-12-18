@@ -110,6 +110,7 @@ Implement the exported `ChannelAdapter` type:
 | `formats` | Optional list of outbound representation keys the adapter can consume |
 | `send(message, ctx)` | Required. Post the outbound parts; throwing retries the send |
 | `events(target, event)` | Optional best-effort run presentation |
+| `presentation` | Optional reconciliation for external status and progress |
 | `fetchFile(url)` | Optional authenticated attachment download |
 | `history(request, ctx)` | Optional bounded, formatted source-history read around opaque cursors |
 
@@ -163,6 +164,14 @@ Adapters receive `run_started`, narration `text`, `tool_started`, `tool_finished
 Run events use the same newest-input-per-address selection as final replies. When steering adds a newer input, later events go only to that recipient.
 
 Run events are best effort. A short run can be missed if it starts and finishes between watcher observations. Events can also be lost while the host is down or repeat after restart. When the watcher has seen a run start, it uses the stored submission outcome if a later run has cleared the live failure. Activity events have an `id`; use it for deduplication. `run_started` and `run_ended` have no event ID: use the event type and `target.idempotencyKey`. That target key matches the corresponding reply's send key. Anything requiring durable delivery belongs in `send`.
+
+## Durable presentation
+
+Use `presentation` for external state that needs cleanup even after a missed event or host restart. `presentation.target` is a pure function from reply routing data to a stable platform destination key, scoped to the adapter registration. Return `undefined` if the destination does not need reconciliation. Targets using this capability receive presentation through `apply`, not `events`.
+
+Fresh input admission records the presentation work in the same commit. A durable worker calls `apply(update, ctx)` serially per destination, outside the admission transaction. `update.busy` covers placed inputs and replies still being sent, not queued inputs. Each item reports `pending`, `completed`, `failed`, or `aborted` and includes its reply key once placed. Answered inputs finish presentation after the reply send settles. Progress is an in-memory, best-effort snapshot; do not rely on seeing every step.
+
+Use `ctx.saveState` to checkpoint remote IDs needed by retries or restart. Scope run-specific artifacts by reply key; derive shared platform state from the destination snapshot. Calls can repeat after failure or restart, even if a remote write succeeded. Throw to keep work pending; successful return retires terminal items. Keep message delivery in `send`, and avoid writing the same presentation state from both methods. Presentation runs in the background: `waitForIdle()` is not a presentation barrier.
 
 ## Attachments
 

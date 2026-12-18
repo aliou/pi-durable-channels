@@ -2,13 +2,8 @@ import { context, eventually, gate } from "@aliou/pi-durable-testing";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { assert, describe, expect, it } from "vitest";
-import {
-  accepted,
-  createWeb,
-  inbound,
-  setup,
-  testAdapter,
-} from "../test/support";
+import { testAdapter } from "../../recording/test-adapter";
+import { accepted, createWeb, inbound, setup } from "../test/support";
 import type { AdapterStart } from "./types";
 
 describe("runtime registration", () => {

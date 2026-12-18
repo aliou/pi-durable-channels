@@ -21,13 +21,8 @@ import {
 } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { describe, expect, it } from "vitest";
-import {
-  createWeb,
-  inbound,
-  setup,
-  stateOf,
-  testAdapter,
-} from "../test/support";
+import { testAdapter } from "../../recording/test-adapter";
+import { createWeb, inbound, setup, stateOf } from "../test/support";
 import type { AdapterStart, ChannelEvent, ReplyTarget } from "./index";
 
 type Seen = { target: ReplyTarget; event: ChannelEvent };

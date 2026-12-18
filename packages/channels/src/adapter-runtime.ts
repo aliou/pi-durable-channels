@@ -1,5 +1,6 @@
 import type { Harness } from "@earendil-works/pi-durable";
 import { type EventsWatch, watchEvents } from "./events";
+import type { Presentation } from "./presentation";
 import type { Reporter } from "./report";
 import type { AdapterLookup } from "./send";
 import type { AdapterStart, ChannelRegistration } from "./types";
@@ -7,6 +8,7 @@ import type { AdapterStart, ChannelRegistration } from "./types";
 export type AdapterRuntimeSetup = {
   channels: Map<string, ChannelRegistration>;
   adapterFor: AdapterLookup;
+  presentation: Presentation;
   activate(channel: string): void;
   deactivate(channel: string): void;
   report: Reporter;
@@ -29,8 +31,17 @@ export function createAdapterRuntime(
   let watching: Promise<EventsWatch> | undefined;
 
   async function ensureWatcher(registration: ChannelRegistration) {
-    if (registration.adapter.events === undefined) return;
-    watching ??= watchEvents(harness, setup.adapterFor, setup.report);
+    if (
+      registration.adapter.events === undefined &&
+      registration.adapter.presentation === undefined
+    )
+      return;
+    watching ??= watchEvents(
+      harness,
+      setup.adapterFor,
+      setup.report,
+      setup.presentation.observe,
+    );
     await watching;
   }
 
@@ -42,7 +53,10 @@ export function createAdapterRuntime(
     await registration.adapter.start?.(
       setup.context(channel, controller.signal),
     );
-    if (setup.channels.get(channel) === registration) setup.activate(channel);
+    if (setup.channels.get(channel) === registration && !setup.stopped()) {
+      setup.activate(channel);
+      setup.presentation.add(channel, registration.adapter.presentation);
+    }
   }
 
   function launch(
@@ -111,6 +125,7 @@ export function createAdapterRuntime(
         setup.channels.delete(channel);
       if (started.get(channel)?.registration === registration)
         started.delete(channel);
+      await setup.presentation.stop(channel);
       await Promise.resolve()
         .then(() => registration.adapter.stop?.())
         .catch(() => undefined);
@@ -130,6 +145,7 @@ export function createAdapterRuntime(
     if (setup.channels.get(channel) === undefined) return;
     setup.channels.delete(channel);
     setup.deactivate(channel);
+    await setup.presentation.stop(channel);
     const current = started.get(channel);
     if (current === undefined) return;
     await current.ready.catch(() => undefined);
@@ -146,6 +162,7 @@ export function createAdapterRuntime(
   }
 
   async function stop(): Promise<void> {
+    const presentationStopped = setup.presentation.stop();
     await starting?.catch(() => undefined);
     await Promise.all(
       [...transitions.values()].map((pending) =>
@@ -158,6 +175,7 @@ export function createAdapterRuntime(
     await setup.drain();
     const watcher = await watching;
     await watcher?.stop();
+    await presentationStopped;
     controller.abort();
     if (starting === undefined) return;
     await Promise.all(

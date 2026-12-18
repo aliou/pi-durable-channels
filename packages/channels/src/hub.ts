@@ -11,6 +11,7 @@ import { type EnvBuilder, messageContent } from "./attachments";
 import { type BindTarget, bindAddress } from "./bind";
 import { createConversationOperations } from "./conversation-operations";
 import { ChannelsDoc, findBinding, setBinding } from "./doc";
+import type { Presentation } from "./presentation";
 import type { Reporter } from "./report";
 import type { AdapterLookup } from "./send";
 import { deliveryStatus } from "./status";
@@ -57,6 +58,7 @@ export type HubSetup = {
   channels: Map<string, ChannelRegistration>;
   registration(channel: string): ChannelRegistration;
   adapterFor: AdapterLookup;
+  presentation: Presentation;
   activate(channel: string): void;
   deactivate(channel: string): void;
   report: Reporter;
@@ -188,6 +190,17 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
       const submissionId = await conversation.admit(tx, draft);
       if (isWritable !== undefined)
         await assertWritable(isWritable, tx, key, conversationId);
+      if (options.run && registration.adapter.presentation !== undefined) {
+        const { author: _author, ...target } = data;
+        const destination = registration.adapter.presentation.target(target);
+        if (destination !== undefined)
+          await setup.presentation.enroll(
+            tx,
+            submissionId,
+            target,
+            destination,
+          );
+      }
       return { submissionId, duplicate: false };
     }, context);
     setup.report({ kind: "admitted", ...key, conversationId, ...admitted });
@@ -277,6 +290,7 @@ export function createHub(harness: Harness, setup: HubSetup): ChannelsHub {
   const runtime = createAdapterRuntime(harness, {
     channels: setup.channels,
     adapterFor: setup.adapterFor,
+    presentation: setup.presentation,
     activate: setup.activate,
     deactivate: setup.deactivate,
     report: setup.report,

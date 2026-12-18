@@ -5,6 +5,7 @@ import type {
   Harness,
   SubmissionId,
   TaskRecord,
+  Tx,
 } from "@earendil-works/pi-durable";
 import { replyKey } from "./hook";
 import { SEND_TASK } from "./send";
@@ -14,7 +15,7 @@ const context = BACKGROUND_CONTEXT;
 
 type SendRecord = TaskRecord<{ idempotencyKey: string }, unknown, unknown>;
 
-function sendOutcome(task: SendRecord): DeliveryStatus {
+export function sendOutcome(task: SendRecord): DeliveryStatus {
   if (task.state.status !== "terminal") return { state: "sending" };
   const outcome = task.state.outcome;
   switch (outcome.status) {
@@ -28,28 +29,26 @@ function sendOutcome(task: SendRecord): DeliveryStatus {
   }
 }
 
-async function findSend(
-  harness: Harness,
+export async function findSend(
+  tx: Pick<Tx, "scanTasks">,
   conversationId: ConversationId,
   key: string,
 ): Promise<SendRecord | undefined> {
-  return harness.commit(async (tx) => {
-    let cursor: Parameters<typeof tx.scanTasks>[2];
-    do {
-      const query = {
-        conversationId,
-        kind: SEND_TASK,
-        order: "descending",
-      } as const;
-      const page = await tx.scanTasks(query, 100, cursor);
-      const found = (page.items as SendRecord[]).find(
-        (task) => task.input.idempotencyKey === key,
-      );
-      if (found !== undefined) return found;
-      cursor = page.next;
-    } while (cursor !== undefined);
-    return undefined;
-  }, context);
+  let cursor: Parameters<typeof tx.scanTasks>[2];
+  do {
+    const query = {
+      conversationId,
+      kind: SEND_TASK,
+      order: "descending",
+    } as const;
+    const page = await tx.scanTasks(query, 100, cursor);
+    const found = (page.items as SendRecord[]).find(
+      (task) => task.input.idempotencyKey === key,
+    );
+    if (found !== undefined) return found;
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return undefined;
 }
 
 async function replyStatus(
@@ -57,7 +56,10 @@ async function replyStatus(
   conversationId: ConversationId,
   entry: EntryId,
 ): Promise<DeliveryStatus> {
-  const task = await findSend(harness, conversationId, replyKey(entry));
+  const task = await harness.commit(
+    (tx) => findSend(tx, conversationId, replyKey(entry)),
+    context,
+  );
   if (task === undefined) return { state: "sending" };
   const inspection = await harness.inspect(context);
   const live = inspection.tasks.find((item) => item.record.id === task.id);

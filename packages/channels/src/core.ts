@@ -11,6 +11,7 @@ import {
 import { type BindTarget, bindAddress, EXTENSION } from "./bind";
 import { replyHook } from "./hook";
 import { type ChannelsHub, createHub, type HubOptions } from "./hub";
+import { createPresentation } from "./presentation";
 import { reporter } from "./report";
 import { defineSendTask } from "./send";
 import { defineChannelTools } from "./tools";
@@ -59,6 +60,7 @@ export function createChannels(options: ChannelsOptions): Channels {
   };
   const adapterFor = (channel: string) => adapters.get(channel);
   const report = reporter(options.onReport);
+  const presentation = createPresentation(report);
   const Send = defineSendTask(
     adapterFor,
     options.retry ?? DEFAULT_RETRY,
@@ -88,7 +90,7 @@ export function createChannels(options: ChannelsOptions): Channels {
   return {
     extension: defineExtension({
       name: EXTENSION,
-      tasks: [Send],
+      tasks: [Send, presentation.worker],
       hooks: [hook(GenerationTask, { afterRun: replyHook(Send) })],
     }),
     tools: defineChannelTools(send, adapterFor),
@@ -103,6 +105,7 @@ export function createChannels(options: ChannelsOptions): Channels {
         channels,
         registration,
         adapterFor,
+        presentation,
         activate: (channel) => {
           adapters.set(channel, registration(channel).adapter);
         },

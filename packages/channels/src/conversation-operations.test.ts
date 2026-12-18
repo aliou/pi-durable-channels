@@ -11,15 +11,8 @@ import {
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { type ConversationId, MemoryStorage } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
-import {
-  accepted,
-  createWeb,
-  inbound,
-  setup,
-  startedAdapter,
-  stateOf,
-  testAdapter,
-} from "../test/support";
+import { startedAdapter, testAdapter } from "../../recording/test-adapter";
+import { accepted, createWeb, inbound, setup, stateOf } from "../test/support";
 import { ChannelsDoc, ConversationReadOnlyError } from "./index";
 import type { ChannelResponse } from "./types";
 
