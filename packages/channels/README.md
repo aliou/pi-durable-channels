@@ -162,7 +162,7 @@ Adapters receive `run_started`, narration `text`, `tool_started`, `tool_finished
 
 Run events use the same newest-input-per-address selection as final replies. When steering adds a newer input, later events go only to that recipient.
 
-Events can be lost while the host is down and can repeat after restart. Activity events have an `id`; use it for deduplication. `run_started` and `run_ended` have no event ID: use the event type and `target.idempotencyKey`. That target key matches the corresponding reply's send key. Anything requiring durable delivery belongs in `send`.
+Run events are best effort. A short run can be missed if it starts and finishes between watcher observations. Events can also be lost while the host is down or repeat after restart. When the watcher has seen a run start, it uses the stored submission outcome if a later run has cleared the live failure. Activity events have an `id`; use it for deduplication. `run_started` and `run_ended` have no event ID: use the event type and `target.idempotencyKey`. That target key matches the corresponding reply's send key. Anything requiring durable delivery belongs in `send`.
 
 ## Attachments
 

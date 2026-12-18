@@ -29,7 +29,7 @@ async function follow(
   const conversation = await harness.conversation(id, context);
   const watch = await harness.watchDoc(LiveDoc, id, context);
   if (conversation === undefined || watch === undefined) return undefined;
-  const track = runTracker(conversation, adapterFor, report);
+  const track = runTracker(harness, conversation, adapterFor, report);
   let closing = false;
   let idle = false;
   let busy = Promise.resolve();
@@ -45,7 +45,7 @@ async function follow(
     await busy;
   });
   return {
-    closed: watch.closed.then(() => busy),
+    closed: watch.closed.then(() => busy.catch(() => undefined)),
     stop: () => void watch.stop(),
     close: () => {
       closing = true;

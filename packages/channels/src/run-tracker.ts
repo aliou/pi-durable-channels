@@ -2,8 +2,10 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type {
   Conversation,
   EntryId,
+  Harness,
   LiveRun,
   LiveState,
+  SubmissionId,
 } from "@earendil-works/pi-durable";
 import { ChannelMessage } from "./doc";
 import { latestMessageIds, replyKey, runEntries } from "./hook";
@@ -22,6 +24,7 @@ type Recipient = {
 
 type Run = {
   first: EntryId;
+  submissionId?: SubmissionId;
   inputs: string;
   recipients: Recipient[];
   cursor?: EntryId;
@@ -46,11 +49,24 @@ async function notify(
   }
 }
 
-function outcomeOf(live: LiveState, run: Run): ChannelEvent {
+async function outcomeOf(
+  harness: Harness,
+  live: LiveState,
+  run: Run,
+): Promise<ChannelEvent> {
   const failure = live.runFailure;
-  if (failure?.first !== run.first)
-    return { type: "run_ended", outcome: "completed" };
-  const aborted = failure.reason === "aborted" || failure.reason === "reset";
+  let reason: string | undefined =
+    failure?.first === run.first ? failure.reason : undefined;
+  const { submissionId } = run;
+  if (reason === undefined && submissionId !== undefined) {
+    const submission = await harness.commit(
+      (tx) => tx.submission(submissionId),
+      context,
+    );
+    if (submission?.status === "unanswered") reason = submission.reason;
+  }
+  if (reason === undefined) return { type: "run_ended", outcome: "completed" };
+  const aborted = reason === "aborted" || reason === "reset";
   return { type: "run_ended", outcome: aborted ? "aborted" : "failed" };
 }
 
@@ -73,6 +89,7 @@ async function recipientsOf(
 }
 
 export function runTracker(
+  harness: Harness,
   conversation: Conversation,
   adapterFor: AdapterLookup,
   report: Reporter,
@@ -83,6 +100,7 @@ export function runTracker(
     const inputs = live.inputs.join(",");
     if (inputs === "" || inputs === current.inputs) return;
     current.inputs = inputs;
+    current.submissionId ??= live.inputs[0];
     const known = new Set(
       current.recipients.map(({ target }) => target.idempotencyKey),
     );
@@ -117,7 +135,9 @@ export function runTracker(
     const ended = run;
     run = undefined;
     await activity(ended);
-    await notify(ended.recipients, outcomeOf(live, ended), report);
+    if (ended.recipients.length === 0) return;
+    const event = await outcomeOf(harness, live, ended);
+    await notify(ended.recipients, event, report);
   }
 
   return async (live: LiveState): Promise<void> => {
