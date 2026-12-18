@@ -1,5 +1,15 @@
 # @aliou/pi-durable-channels
 
+## 0.7.0
+
+### Minor Changes
+
+- 1b6cc78: Add durable presentation reconciliation for channel adapters. Adapters can apply live progress and recover pending presentation work through the same interface, independently of message delivery.
+
+### Patch Changes
+
+- 7f7dde6: Preserve failed and aborted run outcomes in channel events when a later run clears the live failure, so adapters such as Slack can clean up their presentation state.
+
 ## 0.6.0
 
 ### Minor Changes
