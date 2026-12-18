@@ -33,14 +33,18 @@
     "test": "vitest run",
     "prepack": "pnpm build"
   },
-  "dependencies": {
-    "@earendil-works/chord": "catalog:",
-    "@earendil-works/pi-ai": "catalog:",
-    "@earendil-works/pi-durable": "catalog:",
-    "@earendil-works/pi-schema": "catalog:"
+  "peerDependencies": {
+    "@earendil-works/chord": "^1.7.0",
+    "@earendil-works/pi-ai": "^1.7.0",
+    "@earendil-works/pi-durable": "^1.7.0",
+    "@earendil-works/pi-schema": "^1.7.0"
   },
   "devDependencies": {
     "@aliou/pi-durable-testing": "workspace:*",
+    "@earendil-works/chord": "catalog:",
+    "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-durable": "catalog:",
+    "@earendil-works/pi-schema": "catalog:",
     "vitest": "^5.1.0"
   }
 }

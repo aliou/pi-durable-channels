@@ -6,10 +6,10 @@ This is a pi-durable Harness extension, not a Pi coding-agent extension. Adapter
 
 ## Install
 
-Requires Node 24+ and pi-durable 1.5.0. Hosts using the example below also import pi-ai and Chord directly:
+Requires Node 24+ and the Pi stack from `1.7.0` up to (but not including) `2.0.0`. Channels uses the host's copies of Durable, Pi AI, Pi Schema, and Chord. Keep them on the same release:
 
 ```sh
-pnpm add @aliou/pi-durable-channels @earendil-works/pi-durable@1.5.0 @earendil-works/pi-ai@1.5.0 @earendil-works/chord@1.5.0
+pnpm add @aliou/pi-durable-channels @earendil-works/pi-durable@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/pi-schema@1.10.0 @earendil-works/chord@1.10.0
 ```
 
 ## Quick start
