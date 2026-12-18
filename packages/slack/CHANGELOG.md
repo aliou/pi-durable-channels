@@ -1,5 +1,12 @@
 # @aliou/pi-durable-channels-slack
 
+## 0.7.2
+
+### Patch Changes
+
+- Updated dependencies [1e5e5b7]
+  - @aliou/pi-durable-channels@0.7.2
+
 ## 0.7.1
 
 ### Patch Changes
